@@ -31,6 +31,7 @@
     "dev": "vite",
     "build": "vite build",
     "room": "node scripts/make-room.ts",
+    "wake": "node scripts/wake.ts",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "format": "biome check --write .",

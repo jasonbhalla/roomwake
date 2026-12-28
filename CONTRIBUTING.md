@@ -31,10 +31,11 @@ npm run format  # fixes formatting and import order
 | `src/light`   | Patches and form factors: how light travels between parts of the room           |
 | `src/trace`   | Ray tracing on the CPU: BVHs and the light simulation that lights the test room |
 | `src/scene`   | Building test rooms: meshes, materials, surfel sampling                         |
+| `src/wake`    | From a scan to a room: the light at capture, hidden lamps, scoring              |
 | `src/physics` | Rigid bodies, picking and holding, on Jolt Physics                              |
 | `src/runtime` | `LiveRoom` (everything running together), mouse and touch, the camera           |
 | `demo`        | The demo page                                                                   |
-| `scripts`     | Command-line scripts: build a room, take a screenshot                           |
+| `scripts`     | Command-line scripts: build a room, wake it, take a screenshot                  |
 | `test`        | Tests                                                                           |
 | `docs`        | How it works                                                                    |
 
@@ -50,6 +51,8 @@ Open an issue to say what you would like to take on, or just send the pull reque
 - **Rendering.** Faster shadows, better splat filtering, support for weaker phones.
 - **Physics and hands.** How carrying feels: turning things, two-handed moves, snapping a lamp upright, sound on impact.
 - **Light transport.** Better patch layout, fewer rays for the same accuracy, glossy surfaces.
+- **Waking a scan.** `npm run wake` prints a score, so every idea can be measured. Open problems with numbers attached: the smallest hidden lamp comes out at half its strength; walls come out slightly mottled; nothing yet handles highlights that a camera clipped, noisy surfel positions, or holes. [docs/how-it-works.md](docs/how-it-works.md#how-close-it-gets) has the details.
+- **Objects from surfels.** Grouping the surfels of a scan into things that move together is the next large piece, and it is open how best to do it.
 - **Headsets.** If you own one, WebXR testing will need you.
 - **Docs.** If something in the docs did not make sense, the fix is welcome, and so is the question.
 

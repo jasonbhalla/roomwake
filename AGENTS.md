@@ -7,10 +7,12 @@ Roomwake turns 3D scans of rooms into rooms with live light and movable objects,
 ```bash
 npm install
 npm run room      # builds the test room into demo/public/rooms/study.rwk (needed by the demo)
+npm run wake      # wakes that room from its captured colours alone, scores it against the truth, writes study-woken.rwk
 npm run check     # type check + lint + tests: run before every commit
 npm run format    # fix formatting and import order
 npm run build     # production build of the demo into dist/
-npm run dev       # demo at http://localhost:4100/  (?wake=0 starts on the scan as captured, ?ui=0 hides the panel)
+npm run dev       # demo at http://localhost:4100/  (?wake=0 starts on the scan as captured, ?ui=0 hides the panel,
+                  # ?room=./rooms/study-woken.rwk loads another room file)
 ```
 
 Node 22.18 or newer. TypeScript sources run directly in Node (`node scripts/make-room.ts`); there is no compile step for scripts or tests.
@@ -55,6 +57,8 @@ Movement takes time: after `moveHand`, wait (`await new Promise((r) => setTimeou
 - `src/light` patches (`patches.ts`), form factors (`transport.ts`), worker pool (`light-transport.ts`)
 - `src/trace` BVHs (`bvh.ts`), reference light simulation (`irradiance.ts`), its multi-threaded passes (`bake.ts`)
 - `src/scene` test-room construction: meshes, materials, sampling, `rooms/study.ts`
+- `src/wake` from a scan to a room: the light at capture (`gather.ts`), hidden lamps (`lamps.ts`), the pipeline (`wake.ts`), scoring against the truth (`measure.ts`)
+- `src/node` helpers that need Node (worker threads)
 - `src/physics` rigid bodies, ray picking, holding (`physics.ts`, on Jolt Physics)
 - `src/runtime` `LiveRoom` (renderer + physics + light + camera in one object), pointer `Controls`, the orbit camera
 - `demo` the demo page; `scripts` command-line tools; `test` Vitest tests
@@ -65,7 +69,7 @@ Movement takes time: after `moveHand`, wait (`await new Promise((r) => setTimeou
 - Only erasable TypeScript: no enums, namespaces or constructor parameter properties.
 - Right-handed, +Y up, metres. Matrices are column-major `Float32Array(16)`. Quaternions are `[x, y, z, w]`.
 - Light units: a bulb of radiant intensity `I` gives irradiance `I / d²` at distance `d`; a diffuse surface of albedo `ρ` under irradiance `E` has radiance `ρ E / π`. Colours are linear RGB.
-- `src/render`, `src/light`, `src/scan`, `src/math`, `src/physics` and `src/runtime` must run in the browser: no Node imports there. `src/physics` must also run in Node, where the tests and the room builder use it. `src/scene/build.ts`, `src/trace/bake.ts` and `scripts/` are Node only.
+- `src/render`, `src/light`, `src/scan`, `src/math`, `src/physics` and `src/runtime` must run in the browser: no Node imports there. `src/physics` must also run in Node, where the tests and the room builder use it. `src/wake` runs in both, except `threads.ts` and `wake-worker.ts`. `src/scene/build.ts`, `src/trace/bake.ts`, `src/node` and `scripts/` are Node only.
 - Code in `src/trace` and the workers shares data between threads as plain typed arrays; keep it that way.
 - Do not add a runtime dependency without a strong reason; state its licence in the pull request.
 

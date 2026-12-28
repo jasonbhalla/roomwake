@@ -95,16 +95,81 @@ What comes out is a converged solution: the light every surfel sends out is the 
 
 The simulation is independent of the live renderer: different code, a different method (rays against triangles, not patches and shadow maps), run on the CPU. Where the live picture at `wake = 1` matches the simulated capture at `wake = 0`, two unrelated computations agree. Today the live bounced light comes out weaker than the simulated one: redoing the live patch solve on the CPU and comparing it with the captured light gives 84% of the bounced light over the whole test room (87% on the ceiling and on the movable things, 78% on the floor, 77% on the walls).
 
-The room file also keeps the true albedo, objects, collision shapes and lamps. Today the live room uses those directly.
+The room file also keeps the true albedo, objects, collision shapes and lamps. The demo uses those directly; `npm run wake` ignores them and works them out again (see below).
 
 One way the test room is kinder than a scan: it has surfels everywhere, also under the sofa and on the back of the bookcase, where a camera never looks. Move the sofa in a real scan and there is a hole in the floor. Filling what was never seen is part of waking a scan.
 
-## Waking a scan _(planned)_
+## Waking a scan
 
-The step that is not built yet is recovering the albedo, the lamps and the objects from the captured colours alone. The design:
+A scan holds where the surfaces are and what colour each had when it was captured. Waking it means recovering what a room is made of: the surface colours without the light, the lamps, and the separate things. The first stage, the light, is built ([`src/wake`](../src/wake), `npm run wake`). Its input is a room stripped down to what a scan holds (`toScan`): surfel positions, normals, sizes and captured colours, in one piece.
 
-- **Lamps.** Surfels far brighter than anything a lit matte surface could be are light sources. Clusters of them become emitters.
-- **Paint from light.** The same form-factor matrix that carries light forwards can be run on the captured colours. Captured radiance leaving each patch is, by definition, the patch's radiosity `B`; gathering it with the matrix gives the irradiance `E` that was arriving at every surfel during capture; and the albedo is then `ρ = π L / E`. No guess about the surface colours is needed to get the light, because the scan already recorded what every surface sent out.
-- **Objects.** Grouping surfels into things that move together, filling the sides the camera never saw, and fitting collision shapes.
+### The light at capture
+
+For a matte surface, the captured colour is the radiance `L` it sends out, the same in every direction. So the scan has already measured what every surface sent into the room, and the irradiance at a surfel is an integral over what it sees:
+
+```
+S(i) = ∫ L(what i sees in direction ω) · cos θ dω
+```
+
+Every bounce is in it, because the light a wall bounced onto the floor is in the wall's captured colour, and no surface colour needs to be known to compute it. This is the diffuse case of inverse global illumination (Yu, Debevec, Malik and Hawkins, [SIGGRAPH 1999](https://www.pauldebevec.com/Research/IGI/)), which recovered reflectance from calibrated photographs, a geometric model of the scene and known direct light.
+
+Here there is no model: the surfels are the only geometry, and the integral is taken by casting rays against their disks ([`gather.ts`](../src/wake/gather.ts)). Three things make that work:
+
+- **Disks are wider than the surface they stand for.** A ray that starts on a table near its edge meets the back of the disks of the table's side. Rays therefore pass through backs: a solid thing that really is in the way shows a front first. And disks that hang over the rim of their surface are cut off along the rim, which is found from how the neighbouring surfels are spread ([`surfelRims`](../src/light/area.ts)).
+- **Small bright surfaces are aimed at.** Most rays are spread over the hemisphere and bring back the colour of what they meet. A lampshade seen from across the room would be met by one ray in a thousand, so surfels far brighter than the average are sampled on purpose: one is picked in proportion to its power, then a point on its disk, and a ray is sent that way. The ray counts with the weight `L · cos θ / p`, where `p` is how likely its direction was. `p` is summed over every bright disk the ray passes through, so overlapping disks and surfaces that lie in layers are counted once, and the area a surfel stands for never has to be estimated.
+- **The result is averaged only as far as the light stays even**: over neighbouring surfels within a fifth of the distance to what the surfel sees.
+
+### Lamps the scan does not show
+
+A bulb inside a shade is not in the scan, and the light it throws on the floor has no source there. Such lamps are found in three steps ([`lamps.ts`](../src/wake/lamps.ts)):
+
+1. **Where.** A bulb sits inside what it lights most strongly. Clusters of very bright surfels that wrap around their own centre are shades, and the centre is where a bulb would be.
+2. **How strong.** With `G_k(i)` the light a lamp of unit intensity throws on surfel `i`, the light at capture was `E = S + Σ x_k · G_k`, and `π / ρ = S / L + Σ x_k · G_k / L` is linear in the unknown intensities `x`. Two pieces of the same stretch of surface mostly have the same colour `ρ`, so each such pair gives one linear equation. The surfaces are cut into tiles of 25 cm, neighbouring tiles and random tiles of the same stretch are paired, and the equations are solved for `x ≥ 0` with a loss that stops the many pairs that do not share a colour (a rug and its border) from counting.
+3. **Whether.** No surface reflects more light than it receives. The inside of a real lamp's shade is so bright that, without the bulb, it would have to; the pool of light under another lamp is not. This gives every lamp a least intensity, and a candidate whose own cluster does not need it is dropped.
+
+### Surface colour, and what glows
+
+With the light known, the surface colour is one division: `ρ = π · L / E`. A surfel that sends out more than 1.3 times what it receives, and is brighter than the room on average, glows; clusters of such surfels become lights with a switch (those around a found lamp share the lamp's switch), unless they give less than a thousandth of the room's light. A surface that glows shows nothing of its own colour, so it gets a neutral one, and what it sends out beyond that is its glow.
+
+Surfels that got next to no light (the floor under a rug, the back of a book against the wall) say nothing about their colour. They are given the colour of the nearest surfels facing the same way.
+
+### How close it gets
+
+`npm run wake` wakes the test room from its captured colours alone and scores the result against the true answers in the file. On the draft test room (380,000 surfels, about 25 seconds on a 12-core desktop):
+
+|                                        | Woken | Captured colour, scaled as well as one number can |
+| -------------------------------------- | ----- | ------------------------------------------------- |
+| Surface colour, mean error (of 0 to 1) | 0.049 | 0.178                                             |
+| Surface colour, median relative error  | 6%    | 52%                                               |
+| Surfels within 10% of the true colour  | 65%   | 7%                                                |
+| Surfels within 20%                     | 80%   | 22%                                               |
+
+These are the 55% of surfels that had light on them. The filled-in rest is a guess (median error 66%).
+
+| Hidden bulb | Found      | Intensity found, of the true |
+| ----------- | ---------- | ---------------------------- |
+| Floor lamp  | 1.1 cm off | 94%                          |
+| Table lamp  | 0.8 cm off | 103%                         |
+| Desk lamp   | 0.1 cm off | 54%                          |
+
+No lamp is found where there is none. Of the surfels that truly glow, 98% are found, and 97% of those marked do; the two lights that are not hidden bulbs (the window and the laptop screen) each come out as one light, and nothing else does.
+
+The gathered light itself, with the true bulbs added, is within 3% of the true light on average over the open floor, walls and ceiling. It is worst in cracks and corners, where the disks are a poor stand-in for the surface.
+
+What this does not show:
+
+- **The small lamp is half as strong as it should be.** The desk lamp lights the desk mostly by way of its shade, which the scan shows, so the bulb's own share is small and the equations above barely feel it; what is left is the least intensity its shade needs.
+- **The test room is an ideal scan.** Every surface is there, every colour is the exact radiance however bright, and every surfel lies exactly on its surface. A real scan has holes, noise, and highlights the camera clipped. None of that has been tried yet.
+- **Matte surfaces only.** A glossy table that mirrors the window breaks the first equation of this section.
+- **A lamp is found by its bright shade** and taken to be a small sphere that shines evenly. A bulb in a dark metal hood has no bright cluster around it.
+- **Walls come out slightly mottled**, because the light from bright surfaces is noisy per surfel.
+
+Among recent methods that recover materials and lights of indoor scenes, Factorized Inverse Path Tracing (Wu et al., [ICCV 2023](https://openaccess.thecvf.com/content/ICCV2023/html/Wu_Factorized_Inverse_Path_Tracing_for_Efficient_and_Accurate_Material-Lighting_Estimation_ICCV_2023_paper.html)) estimates them from photographs and a mesh with a path tracer and a factored form of light transport, and handles glossy materials. What is built here is narrower, matte surfaces only, and works on the surfels of the scan directly, with a division where those methods optimise.
+
+### Still to build
+
+- **Objects.** Grouping surfels into things that move together, filling the sides the camera never saw, and fitting collision shapes. Until then a woken room is one piece: its lamps switch and dim, and nothing can be carried.
+- **Live light that agrees with the capture**, by scaling the live solution to the gathered one where nothing has moved.
+- **Real scans.**
 
 The test room gives the true answer for each of these, so each can be measured as it is built.

@@ -12,6 +12,8 @@ Notable changes to Roomwake. The format follows [Keep a Changelog](https://keepa
 
 ### Added
 
+- Waking a scan, first stage (`src/wake`, `npm run wake`): from surfel positions and captured colours alone, the light that was arriving at every surfel during capture, the lamps the scan does not show, the surfaces that glow, and the surface colours with the light taken out. The result is a room file whose lights can be switched and dimmed in the demo, and a score against the true answers of the test room.
+- `toScan`, which strips a room down to what a scan holds, and `scoreWake`, which compares a woken room with the truth.
 - A WebGL2 surface-splatting renderer for rooms made of surfels.
 - Live direct light: bulbs with soft shadows from cube shadow maps drawn from the surfels.
 - Live bounced light: patches, form factors computed in web workers, and a radiosity solve on the GPU each frame.
