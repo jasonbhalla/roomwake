@@ -26,6 +26,63 @@ describe('surfel areas', () => {
   });
 });
 
+describe('surfel areas of mixed and stacked surfaces', () => {
+  /** A grid of disks over a rectangle in a plane of constant y, facing up. */
+  const sheet = (x0: number, x1: number, z0: number, z1: number, y: number, spacing: number) => {
+    const out: number[][] = [];
+    for (let x = x0 + spacing / 2; x < x1; x += spacing) {
+      for (let z = z0 + spacing / 2; z < z1; z += spacing) {
+        // A little disorder, as in a scan.
+        const j = Math.sin(x * 91.7 + z * 37.3) * 0.2 * spacing;
+        out.push([x + j, y, z - j, RADIUS_PER_SPACING * spacing]);
+      }
+    }
+    return out;
+  };
+  const surfelsOf = (disks: number[][]) => {
+    const s = createSurfels(disks.length);
+    for (const [i, d] of disks.entries()) {
+      s.position.set(d.slice(0, 3), i * 3);
+      s.normal.set([0, 1, 0], i * 3);
+      s.radius[i] = d[3];
+    }
+    return s;
+  };
+  const total = (areas: Float32Array, from = 0, to = areas.length) => {
+    let sum = 0;
+    for (let i = from; i < to; i++) sum += areas[i];
+    return sum;
+  };
+
+  it('are right where finely and coarsely sampled parts of one surface meet', () => {
+    // 2 m × 1 m, the left half sampled three times as densely as the right.
+    const fine = sheet(0, 1, 0, 1, 0, 0.012);
+    const coarse = sheet(1, 2, 0, 1, 0, 0.036);
+    const areas = surfelAreas(surfelsOf([...fine, ...coarse]));
+    expect(Math.abs(total(areas) - 2)).toBeLessThan(0.1);
+    expect(Math.abs(total(areas, 0, fine.length) - 1)).toBeLessThan(0.08);
+    expect(Math.abs(total(areas, fine.length) - 1)).toBeLessThan(0.08);
+  });
+
+  it('count two sheets a centimetre apart as two surfaces', () => {
+    const under = sheet(0, 1, 0, 1, 0, 0.02);
+    const over = sheet(0, 1, 0, 1, 0.01, 0.02);
+    const areas = surfelAreas(surfelsOf([...under, ...over]));
+    expect(Math.abs(total(areas, 0, under.length) - 1)).toBeLessThan(0.08);
+    expect(Math.abs(total(areas, under.length) - 1)).toBeLessThan(0.08);
+  });
+
+  it('keep groups apart when told which surfel is in which', () => {
+    // The same sheet twice in the same place, as two groups: each is counted in full.
+    const one = sheet(0, 1, 0, 1, 0, 0.02);
+    const s = surfelsOf([...one, ...one]);
+    const group = new Uint8Array(s.count).fill(1, one.length);
+    const areas = surfelAreas(s, 0, s.count, { group });
+    expect(Math.abs(total(areas, 0, one.length) - 1)).toBeLessThan(0.08);
+    expect(Math.abs(total(areas, one.length) - 1)).toBeLessThan(0.08);
+  });
+});
+
 describe('surfel rims', () => {
   it('finds where a surface ends under the disks that hang over its edge', () => {
     const scene = new Scene('plate');

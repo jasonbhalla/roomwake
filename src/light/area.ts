@@ -3,8 +3,15 @@
  *
  * Surfels overlap, by an amount that differs from scan to scan and from place to place, so
  * a surfel's own disk says little about the area it represents. The local density does:
- * count the surfels of the same surface within a distance R, and each of them stands for
- * π R² divided by that count.
+ * take the surfels of the same surface within a distance R. Together they stand for the
+ * π R² of surface around the surfel, and each for a share of it in proportion to its
+ * radius squared: where small and large surfels meet (a finely sampled door in a coarsely
+ * sampled wall), the large ones stand for more. With equal radii that is π R² divided by
+ * the number of surfels.
+ *
+ * "The same surface" means facing the same way and lying in the same sheet: the line
+ * between two surfels of one smooth surface is square to the mean of their normals, flat
+ * or curved, so a rug is told from the floor a centimetre under it.
  *
  * Near the rim of a surface part of that disk of radius R hangs over the edge and holds no
  * surfels. How much is read from where the neighbours lie: in the middle of a surface they
@@ -18,6 +25,16 @@ export interface AreaOptions {
   reach?: number;
   /** A surfel never stands for more than this many times its radius squared. */
   cap?: number;
+  /**
+   * How far off the sheet of a surfel another may lie and still count as the same surface,
+   * as a share of the search radius. Default 0.08; scans with noisy positions need more.
+   */
+  sheet?: number;
+  /**
+   * A label per surfel; only surfels with the same label count as each other's
+   * neighbours. For keeping apart what is known to be apart, such as covered surfaces.
+   */
+  group?: Uint8Array;
 }
 
 /**
@@ -32,9 +49,9 @@ export function surfelAreas(
   out: Float32Array = new Float32Array(s.count),
 ): Float32Array {
   const cap = opts.cap ?? 1.5;
-  neighbourhoods(s, first, count, opts.reach ?? 3, (i, n, shift, R) => {
-    const r = s.radius[i];
-    out[i] = Math.min((lookup(SHARE, shift) * Math.PI * R * R) / n, cap * r * r);
+  neighbourhoods(s, first, count, opts.reach ?? 3, opts, (i, _n, shift, R, _x, _y, _z, sizes) => {
+    const r2 = s.radius[i] * s.radius[i];
+    out[i] = Math.min((lookup(SHARE, shift) * Math.PI * R * R * r2) / sizes, cap * r2);
   });
   return out;
 }
@@ -63,7 +80,7 @@ export function surfelRims(
   const reach = opts.reach ?? 3;
   // The rim is put a little further out than estimated, so that chance does not open gaps.
   const margin = opts.margin ?? 0.15;
-  neighbourhoods(s, first, count, reach, (i, n, shift, R, ox, oy, oz) => {
+  neighbourhoods(s, first, count, reach, {}, (i, n, shift, R, ox, oy, oz) => {
     const r = s.radius[i];
     const edge = lookup(EDGE, shift) * R + margin * r;
     const length = Math.hypot(ox, oy, oz);
@@ -91,6 +108,7 @@ function neighbourhoods(
   first: number,
   count: number,
   reach: number,
+  opts: { sheet?: number; group?: Uint8Array },
   visit: (
     i: number,
     n: number,
@@ -99,6 +117,8 @@ function neighbourhoods(
     ox: number,
     oy: number,
     oz: number,
+    /** Sum of the neighbours' radii squared, the surfel's own included. */
+    sizes: number,
   ) => void,
 ): void {
   if (count === 0) return;
@@ -109,6 +129,8 @@ function neighbourhoods(
   const inv = 1 / cell;
   const P = s.position;
   const N = s.normal;
+  const sheet = opts.sheet ?? 0.08;
+  const group = opts.group;
 
   // Hash grid: surfels of the run sorted by cell.
   const keyOf = (x: number, y: number, z: number) =>
@@ -147,6 +169,7 @@ function neighbourhoods(
     const cy = Math.floor(py * inv);
     const cz = Math.floor(pz * inv);
     let n = 0;
+    let sizes = 0;
     let sx = 0;
     let sy = 0;
     let sz = 0;
@@ -160,10 +183,13 @@ function neighbourhoods(
             const ey = P[j * 3 + 1] - py;
             const ez = P[j * 3 + 2] - pz;
             if (ex * ex + ey * ey + ez * ez > R2) continue;
-            // The same surface: facing the same way, and close to this surfel's plane.
+            if (group && group[j] !== group[i]) continue;
+            // The same surface: facing the same way, and in the same sheet (the line
+            // between the two is square to the mean of their normals).
             if (N[j * 3] * nx + N[j * 3 + 1] * ny + N[j * 3 + 2] * nz < 0.7) continue;
-            const off = ex * nx + ey * ny + ez * nz;
-            if (off * off > 0.09 * R2) continue;
+            const off =
+              0.5 * (ex * (nx + N[j * 3]) + ey * (ny + N[j * 3 + 1]) + ez * (nz + N[j * 3 + 2]));
+            if (off * off > sheet * sheet * R2) continue;
             // Guard against two cells sharing a hash slot being visited twice.
             if (
               Math.floor(P[j * 3] * inv) !== cx + dx ||
@@ -172,6 +198,7 @@ function neighbourhoods(
             )
               continue;
             n++;
+            sizes += s.radius[j] * s.radius[j];
             sx += ex;
             sy += ey;
             sz += ez;
@@ -183,12 +210,13 @@ function neighbourhoods(
     // in the middle of a surface it is not zero, because the neighbours are few: take off
     // what chance alone gives (1 / 2n in the square).
     n = Math.max(1, n);
+    sizes = Math.max(sizes, s.radius[i] * s.radius[i]);
     const along = (sx * nx + sy * ny + sz * nz) / n;
     const ox = sx / n - along * nx;
     const oy = sy / n - along * ny;
     const oz = sz / n - along * nz;
     const shift = Math.sqrt(Math.max(0, (ox * ox + oy * oy + oz * oz) / R2 - 1 / (2 * n)));
-    visit(i, n, shift, R, ox, oy, oz);
+    visit(i, n, shift, R, ox, oy, oz, sizes);
   }
 }
 
