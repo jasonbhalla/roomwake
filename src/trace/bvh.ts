@@ -430,6 +430,11 @@ export class TriangleBvh {
 export interface DiskBvhData extends BvhArrays {
   /** Per disk in tree order: centre xyz, normal xyz, radius squared. */
   disks: Float32Array;
+  /**
+   * Optional, per disk in tree order: a vector in the disk's plane and a distance. The
+   * part of the disk where (p − centre) · vector > distance is cut off (see `surfelRims`).
+   */
+  clip?: Float32Array;
 }
 
 export const DISK_STRIDE = 7;
@@ -440,6 +445,7 @@ export function buildDiskBvh(
   normal: Float32Array,
   radius: Float32Array,
   n: number,
+  clip?: Float32Array,
 ): DiskBvhData {
   const pb = new Float32Array(n * 6);
   for (let i = 0; i < n; i++) {
@@ -464,16 +470,194 @@ export function buildDiskBvh(
     disks[o + 5] = normal[i * 3 + 2];
     disks[o + 6] = radius[i] * radius[i];
   }
-  return { ...bvh, disks };
+  if (!clip) return { ...bvh, disks };
+  const cut = new Float32Array(n * 4);
+  for (let k = 0; k < n; k++) cut.set(clip.subarray(bvh.order[k] * 4, bvh.order[k] * 4 + 4), k * 4);
+  return { ...bvh, disks, clip: cut };
 }
 
-/** Ray caster over disks, for visibility between points of a surfel cloud. */
+/**
+ * Ray caster over disks, for visibility between points of a surfel cloud. Results of the
+ * last `closest` call are left in `t`, `prim` (the original disk index) and `front`
+ * (whether the ray met the side the disk's normal points out of).
+ */
 export class DiskBvh {
+  t = 0;
+  prim = -1;
+  front = false;
+  /**
+   * When set, rays pass through the backs of disks. Disks are wider than the surface they
+   * stand for and stick out past its edges, so a point close to an edge often has the back
+   * of a neighbouring face's disk right in front of it. A solid thing that really is in
+   * the way shows the ray a front first.
+   */
+  frontOnly = false;
   readonly data: DiskBvhData;
   private readonly stack = new Int32Array(96);
 
   constructor(data: DiskBvhData) {
     this.data = data;
+  }
+
+  /** Nearest disk met with ray parameter in (tMin, tMax). Returns whether there is one. */
+  closest(
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    tMin: number,
+    tMax: number,
+  ): boolean {
+    const { bounds, left, count, disks, order, clip } = this.data;
+    const frontOnly = this.frontOnly;
+    const stack = this.stack;
+    const ix = 1 / dx;
+    const iy = 1 / dy;
+    const iz = 1 / dz;
+    let best = tMax;
+    let hit = -1;
+    let front = false;
+    let sp = 0;
+    stack[sp++] = 0;
+    while (sp > 0) {
+      const node = stack[--sp];
+      const b = node * 6;
+      let t0 = (bounds[b] - ox) * ix;
+      let t1 = (bounds[b + 3] - ox) * ix;
+      let near = t0 < t1 ? t0 : t1;
+      let far = t0 < t1 ? t1 : t0;
+      t0 = (bounds[b + 1] - oy) * iy;
+      t1 = (bounds[b + 4] - oy) * iy;
+      let a = t0 < t1 ? t0 : t1;
+      let c = t0 < t1 ? t1 : t0;
+      if (a > near) near = a;
+      if (c < far) far = c;
+      t0 = (bounds[b + 2] - oz) * iz;
+      t1 = (bounds[b + 5] - oz) * iz;
+      a = t0 < t1 ? t0 : t1;
+      c = t0 < t1 ? t1 : t0;
+      if (a > near) near = a;
+      if (c < far) far = c;
+      if (near > far || far < tMin || near > best) continue;
+
+      const n = count[node];
+      if (n === 0) {
+        stack[sp++] = left[node];
+        stack[sp++] = left[node] + 1;
+        continue;
+      }
+      const first = left[node];
+      for (let k = first; k < first + n; k++) {
+        const o = k * DISK_STRIDE;
+        const nx = disks[o + 3];
+        const ny = disks[o + 4];
+        const nz = disks[o + 5];
+        const denom = dx * nx + dy * ny + dz * nz;
+        if (denom > -1e-9 && (denom < 1e-9 || frontOnly)) continue;
+        const t =
+          ((disks[o] - ox) * nx + (disks[o + 1] - oy) * ny + (disks[o + 2] - oz) * nz) / denom;
+        if (t <= tMin || t >= best) continue;
+        const hx = ox + dx * t - disks[o];
+        const hy = oy + dy * t - disks[o + 1];
+        const hz = oz + dz * t - disks[o + 2];
+        if (hx * hx + hy * hy + hz * hz > disks[o + 6]) continue;
+        if (
+          clip &&
+          hx * clip[k * 4] + hy * clip[k * 4 + 1] + hz * clip[k * 4 + 2] > clip[k * 4 + 3]
+        )
+          continue;
+        best = t;
+        hit = order[k];
+        front = denom < 0;
+      }
+    }
+    this.t = best;
+    this.prim = hit;
+    this.front = front;
+    return hit >= 0;
+  }
+
+  /**
+   * How likely the ray's direction is to come up when a disk is picked with the chance
+   * `chance[disk]` and then a point on it uniformly, with the direction taken from the
+   * ray's origin to that point: the density per unit solid angle,
+   *
+   *   Σ chance · t² / (area · |cos|)
+   *
+   * over every disk whose front the ray meets beyond tMin, whatever lies in between.
+   */
+  directionDensity(
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    tMin: number,
+    chance: ArrayLike<number>,
+  ): number {
+    const { bounds, left, count, disks, order, clip } = this.data;
+    const stack = this.stack;
+    const ix = 1 / dx;
+    const iy = 1 / dy;
+    const iz = 1 / dz;
+    let density = 0;
+    let sp = 0;
+    stack[sp++] = 0;
+    while (sp > 0) {
+      const node = stack[--sp];
+      const b = node * 6;
+      let t0 = (bounds[b] - ox) * ix;
+      let t1 = (bounds[b + 3] - ox) * ix;
+      let near = t0 < t1 ? t0 : t1;
+      let far = t0 < t1 ? t1 : t0;
+      t0 = (bounds[b + 1] - oy) * iy;
+      t1 = (bounds[b + 4] - oy) * iy;
+      let a = t0 < t1 ? t0 : t1;
+      let c = t0 < t1 ? t1 : t0;
+      if (a > near) near = a;
+      if (c < far) far = c;
+      t0 = (bounds[b + 2] - oz) * iz;
+      t1 = (bounds[b + 5] - oz) * iz;
+      a = t0 < t1 ? t0 : t1;
+      c = t0 < t1 ? t1 : t0;
+      if (a > near) near = a;
+      if (c < far) far = c;
+      if (near > far || far < tMin) continue;
+
+      const n = count[node];
+      if (n === 0) {
+        stack[sp++] = left[node];
+        stack[sp++] = left[node] + 1;
+        continue;
+      }
+      const first = left[node];
+      for (let k = first; k < first + n; k++) {
+        const o = k * DISK_STRIDE;
+        const nx = disks[o + 3];
+        const ny = disks[o + 4];
+        const nz = disks[o + 5];
+        const denom = dx * nx + dy * ny + dz * nz;
+        if (denom > -1e-9) continue;
+        const t =
+          ((disks[o] - ox) * nx + (disks[o + 1] - oy) * ny + (disks[o + 2] - oz) * nz) / denom;
+        if (t <= tMin) continue;
+        const hx = ox + dx * t - disks[o];
+        const hy = oy + dy * t - disks[o + 1];
+        const hz = oz + dz * t - disks[o + 2];
+        const r2 = disks[o + 6];
+        if (hx * hx + hy * hy + hz * hz > r2) continue;
+        if (
+          clip &&
+          hx * clip[k * 4] + hy * clip[k * 4 + 1] + hz * clip[k * 4 + 2] > clip[k * 4 + 3]
+        )
+          continue;
+        density += (chance[order[k]] * t * t) / (Math.PI * r2 * -denom);
+      }
+    }
+    return density;
   }
 
   /** Whether any disk blocks the ray between tMin and tMax. */
@@ -487,7 +671,8 @@ export class DiskBvh {
     tMin: number,
     tMax: number,
   ): boolean {
-    const { bounds, left, count, disks } = this.data;
+    const { bounds, left, count, disks, clip } = this.data;
+    const frontOnly = this.frontOnly;
     const stack = this.stack;
     const ix = 1 / dx;
     const iy = 1 / dy;
@@ -528,14 +713,20 @@ export class DiskBvh {
         const ny = disks[o + 4];
         const nz = disks[o + 5];
         const denom = dx * nx + dy * ny + dz * nz;
-        if (denom > -1e-9 && denom < 1e-9) continue;
+        if (denom > -1e-9 && (denom < 1e-9 || frontOnly)) continue;
         const t =
           ((disks[o] - ox) * nx + (disks[o + 1] - oy) * ny + (disks[o + 2] - oz) * nz) / denom;
         if (t <= tMin || t >= tMax) continue;
         const hx = ox + dx * t - disks[o];
         const hy = oy + dy * t - disks[o + 1];
         const hz = oz + dz * t - disks[o + 2];
-        if (hx * hx + hy * hy + hz * hz <= disks[o + 6]) return true;
+        if (hx * hx + hy * hy + hz * hz > disks[o + 6]) continue;
+        if (
+          clip &&
+          hx * clip[k * 4] + hy * clip[k * 4 + 1] + hz * clip[k * 4 + 2] > clip[k * 4 + 3]
+        )
+          continue;
+        return true;
       }
     }
     return false;

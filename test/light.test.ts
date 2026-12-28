@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { surfelAreas } from '../src/light/area.ts';
+import { surfelAreas, surfelRims } from '../src/light/area.ts';
 import { smoothOverSurface } from '../src/light/smooth.ts';
 import { createSurfels } from '../src/scan/room.ts';
 import { solid } from '../src/scene/material.ts';
@@ -23,6 +23,54 @@ describe('surfel areas', () => {
       expect(total).toBeGreaterThan(3 * 0.97);
       expect(total).toBeLessThan(3 * 1.06);
     }
+  });
+});
+
+describe('surfel rims', () => {
+  it('finds where a surface ends under the disks that hang over its edge', () => {
+    const scene = new Scene('plate');
+    scene.room.part(plane(1, 1), solid('plate', [0.5, 0.5, 0.5]));
+    const spacing = 0.03;
+    const samples = sampleSurfaces(flatten(scene), { spacing, seed: 3 });
+    const s = createSurfels(samples.count);
+    s.position.set(samples.position);
+    s.normal.set(samples.normal);
+    s.radius.set(samples.radius);
+    const rims = surfelRims(s);
+    const r = s.radius[0];
+    let inside = 0;
+    let atEdge = 0;
+    let found = 0;
+    let beyond = 0;
+    for (let i = 0; i < s.count; i++) {
+      const x = s.position[i * 3];
+      const z = s.position[i * 3 + 2];
+      const toEdge = 0.5 - Math.max(Math.abs(x), Math.abs(z));
+      if (toEdge > 2.5 * r) {
+        // Well inside the plate: no rim.
+        inside++;
+        expect(rims[i * 4 + 3]).toBe(Infinity);
+      } else if (toEdge < 0.4 * r && 0.5 - Math.min(Math.abs(x), Math.abs(z)) > 3 * r) {
+        // Close to one edge, away from the corners.
+        atEdge++;
+        if (rims[i * 4 + 3] === Infinity) continue;
+        found++;
+        // The vector points out over the nearest edge.
+        const out = Math.abs(x) > Math.abs(z) ? [Math.sign(x), 0, 0] : [0, 0, Math.sign(z)];
+        const dot = rims[i * 4] * out[0] + rims[i * 4 + 1] * out[1] + rims[i * 4 + 2] * out[2];
+        expect(dot).toBeGreaterThan(0.8);
+        // The rim is never put inside the plate: no real surface is cut away.
+        const past = (rims[i * 4 + 3] - toEdge) / r;
+        expect(past).toBeGreaterThan(-0.1);
+        beyond += past;
+      }
+    }
+    expect(inside).toBeGreaterThan(100);
+    expect(atEdge).toBeGreaterThan(20);
+    expect(found).toBeGreaterThan(0.7 * atEdge);
+    // It errs on the side of leaving too much: on average the rim lies about half a
+    // radius past the true edge, where the disks reach a whole radius past it.
+    expect(beyond / found).toBeLessThan(0.7);
   });
 });
 

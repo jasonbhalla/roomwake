@@ -31,9 +31,77 @@ export function surfelAreas(
   opts: AreaOptions = {},
   out: Float32Array = new Float32Array(s.count),
 ): Float32Array {
-  const reach = opts.reach ?? 3;
   const cap = opts.cap ?? 1.5;
-  if (count === 0) return out;
+  neighbourhoods(s, first, count, opts.reach ?? 3, (i, n, shift, R) => {
+    const r = s.radius[i];
+    out[i] = Math.min((lookup(SHARE, shift) * Math.PI * R * R) / n, cap * r * r);
+  });
+  return out;
+}
+
+/**
+ * Where each surfel's disk hangs over the rim of its surface.
+ *
+ * A disk is wider than the piece of surface it stands for, so at a rim (the edge of a
+ * table, the lip of a lampshade) it reaches past the surface by up to its radius. Seen
+ * from across the room that is harmless. For light that squeezes past an edge it is not:
+ * every opening looks narrower than it is. This finds, for surfels near a rim, the straight
+ * line along which the surface ends, so that the overhang can be cut off.
+ *
+ * Returns four numbers per surfel: a unit vector in the surfel's plane that points out
+ * over the rim, and the distance from the surfel's centre to the rim along it. Points p of
+ * the disk with (p − centre) · vector > distance are past the rim. Surfels with no rim
+ * inside their disk get distance = Infinity.
+ */
+export function surfelRims(
+  s: Surfels,
+  first = 0,
+  count = s.count,
+  opts: { reach?: number; margin?: number } = {},
+  out: Float32Array = new Float32Array(s.count * 4).fill(Infinity),
+): Float32Array {
+  const reach = opts.reach ?? 3;
+  // The rim is put a little further out than estimated, so that chance does not open gaps.
+  const margin = opts.margin ?? 0.15;
+  neighbourhoods(s, first, count, reach, (i, n, shift, R, ox, oy, oz) => {
+    const r = s.radius[i];
+    const edge = lookup(EDGE, shift) * R + margin * r;
+    const length = Math.hypot(ox, oy, oz);
+    if (n < 6 || edge >= r || length === 0) {
+      out[i * 4 + 3] = Infinity;
+      return;
+    }
+    // The neighbours' centre lies inward; the rim is the other way.
+    out[i * 4] = -ox / length;
+    out[i * 4 + 1] = -oy / length;
+    out[i * 4 + 2] = -oz / length;
+    out[i * 4 + 3] = Math.max(0, edge);
+  });
+  return out;
+}
+
+/**
+ * Visits every surfel of the run with what its neighbours of the same surface within
+ * `reach` radii say: how many there are (itself included), how far their centre lies from
+ * the surfel within the surface as a share of the search radius R (with what chance alone
+ * gives taken off), R, and the offset to that centre.
+ */
+function neighbourhoods(
+  s: Surfels,
+  first: number,
+  count: number,
+  reach: number,
+  visit: (
+    i: number,
+    n: number,
+    shift: number,
+    R: number,
+    ox: number,
+    oy: number,
+    oz: number,
+  ) => void,
+): void {
+  if (count === 0) return;
   let rMean = 0;
   for (let i = first; i < first + count; i++) rMean += s.radius[i];
   rMean /= count;
@@ -120,35 +188,35 @@ export function surfelAreas(
     const oy = sy / n - along * ny;
     const oz = sz / n - along * nz;
     const shift = Math.sqrt(Math.max(0, (ox * ox + oy * oy + oz * oz) / R2 - 1 / (2 * n)));
-    out[i] = Math.min((shareOnSurface(shift) * Math.PI * R2) / n, cap * s.radius[i] * s.radius[i]);
+    visit(i, n, shift, R, ox, oy, oz);
   }
-  return out;
 }
 
 /**
  * A unit disk cut by a straight edge at distance h from its centre keeps the share
  * 1 − (acos h − h √(1 − h²)) / π of its area, and the centre of what is kept lies
- * (2/3) (1 − h²)^1.5 / area from the disk's centre. This table turns that shift back into
- * the share, in steps of 1/64 of the shift.
+ * (2/3) (1 − h²)^1.5 / area from the disk's centre. These tables turn that shift back into
+ * the share (SHARE) and into h (EDGE), in steps of 1/64 of the shift.
  */
-const SHARE = (() => {
-  const steps = 64;
-  const table = new Float32Array(steps + 1);
+const STEPS = 64;
+const SHARE = new Float32Array(STEPS + 1);
+const EDGE = new Float32Array(STEPS + 1);
+{
   let h = 1;
-  for (let k = 0; k <= steps; k++) {
-    const want = k / steps;
+  for (let k = 0; k <= STEPS; k++) {
+    const want = k / STEPS;
     // The shift grows as h falls from 1 (whole disk) to -1 (nothing left): walk h down.
     for (; h > -1; h -= 1e-4) {
       const area = Math.PI - (Math.acos(h) - h * Math.sqrt(1 - h * h));
       if ((2 / 3) * (1 - h * h) ** 1.5 >= want * area) break;
     }
-    table[k] = Math.max(0.05, 1 - (Math.acos(h) - h * Math.sqrt(1 - h * h)) / Math.PI);
+    SHARE[k] = Math.max(0.05, 1 - (Math.acos(h) - h * Math.sqrt(1 - h * h)) / Math.PI);
+    EDGE[k] = h;
   }
-  return table;
-})();
+}
 
-function shareOnSurface(shift: number): number {
-  const x = Math.min(1, shift) * (SHARE.length - 1);
-  const k = Math.min(SHARE.length - 2, Math.floor(x));
-  return SHARE[k] + (SHARE[k + 1] - SHARE[k]) * (x - k);
+function lookup(table: Float32Array, shift: number): number {
+  const x = Math.min(1, shift) * STEPS;
+  const k = Math.min(STEPS - 1, Math.floor(x));
+  return table[k] + (table[k + 1] - table[k]) * (x - k);
 }

@@ -83,4 +83,71 @@ describe('disk BVH', () => {
     expect(bvh.occluded(0.2, 0, 0.2, 0, 1, 0, 0, 0.9)).toBe(false);
     expect(bvh.occluded(0.2, 2, 0.2, 0, -1, 0, 0, 5)).toBe(true);
   });
+
+  // Two disks above the origin: the lower shows it its back, the upper its front.
+  function stack(clip?: Float32Array) {
+    const n = 40;
+    const centre = new Float32Array(n * 3);
+    const normal = new Float32Array(n * 3);
+    const radius = new Float32Array(n);
+    centre.set([0, 1, 0, 0, 2, 0]);
+    normal.set([0, 1, 0, 0, -1, 0]);
+    radius[0] = 0.5;
+    radius[1] = 0.25;
+    for (let i = 2; i < n; i++) {
+      centre.set([10 + i, 0, 0], i * 3);
+      normal.set([1, 0, 0], i * 3);
+      radius[i] = 0.1;
+    }
+    return new DiskBvh(buildDiskBvh(centre, normal, radius, n, clip));
+  }
+
+  it('finds the nearest disk and which side of it the ray met', () => {
+    const bvh = stack();
+    expect(bvh.closest(0.1, 0, 0, 0, 1, 0, 0, 5)).toBe(true);
+    expect(bvh.t).toBeCloseTo(1, 6);
+    expect(bvh.prim).toBe(0);
+    expect(bvh.front).toBe(false);
+    // Passing through backs, the ray reaches the disk behind.
+    bvh.frontOnly = true;
+    expect(bvh.closest(0.1, 0, 0, 0, 1, 0, 0, 5)).toBe(true);
+    expect(bvh.t).toBeCloseTo(2, 6);
+    expect(bvh.prim).toBe(1);
+    expect(bvh.front).toBe(true);
+    expect(bvh.occluded(0.4, 0, 0, 0, 1, 0, 0, 5)).toBe(false);
+    expect(bvh.closest(0.4, 0, 0, 0, 1, 0, 0, 5)).toBe(false);
+  });
+
+  it('cuts a disk off along its clip line', () => {
+    // The lower disk ends at x = 0.1.
+    const clip = new Float32Array(40 * 4).fill(Infinity);
+    clip.set([1, 0, 0, 0.1]);
+    const bvh = stack(clip);
+    expect(bvh.closest(0.05, 0, 0, 0, 1, 0, 0, 5)).toBe(true);
+    expect(bvh.prim).toBe(0);
+    expect(bvh.closest(0.2, 0, 0, 0, 1, 0, 0, 5)).toBe(true);
+    expect(bvh.prim).toBe(1);
+    expect(bvh.closest(-0.4, 0, 0, 0, 1, 0, 0, 5)).toBe(true);
+    expect(bvh.prim).toBe(0);
+  });
+
+  it('gives the density of directions aimed at disks: chance · t² / (area · cos)', () => {
+    const bvh = stack();
+    const chance = new Float32Array(40);
+    chance[0] = 0.25;
+    chance[1] = 0.75;
+    // Straight up from the origin: only the upper disk shows its front.
+    const up = bvh.directionDensity(0, 0, 0, 0, 1, 0, 0, chance);
+    expect(up).toBeCloseTo((0.75 * 4) / (Math.PI * 0.25 ** 2), 3);
+    // Straight down from above both: only the lower one does, however far behind the
+    // upper one's back it lies.
+    const down = bvh.directionDensity(0, 3, 0, 0, -1, 0, 0, chance);
+    expect(down).toBeCloseTo((0.25 * 4) / (Math.PI * 0.5 ** 2), 3);
+    // At a slant the disk looks smaller, so its directions are denser.
+    const d = Math.hypot(0.2, 2);
+    const slant = bvh.directionDensity(-0.2, 0, 0, 0.2 / d, 2 / d, 0, 0, chance);
+    expect(slant).toBeCloseTo((0.75 * d * d) / (Math.PI * 0.25 ** 2 * (2 / d)), 2);
+    // Past both rims there is nothing to aim at.
+    expect(bvh.directionDensity(0.7, 0, 0, 0, 1, 0, 0, chance)).toBe(0);
+  });
 });
