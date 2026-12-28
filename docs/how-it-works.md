@@ -130,7 +130,7 @@ One way the test room is kinder than a scan: it has surfels everywhere, also und
 
 ## Waking a scan
 
-A scan holds where the surfaces are and what colour each had when it was captured. Waking it means recovering what a room is made of: the surface colours without the light, the lamps, and the separate things. The first stage, the light, is built ([`src/wake`](../src/wake), `npm run wake`). Its input is a room stripped down to what a scan holds (`toScan`): surfel positions, normals, sizes and captured colours, in one piece.
+A scan holds where the surfaces are and what colour each had when it was captured. Waking it means recovering what a room is made of: the surface colours without the light, the lamps, and the separate things. Two stages are built ([`src/wake`](../src/wake), `npm run wake`): the light, and finding the things. The first stage is the light. Its input is a room stripped down to what a scan holds (`toScan`): surfel positions, normals, sizes and captured colours, in one piece.
 
 ### The light at capture
 
@@ -196,9 +196,50 @@ What this does not show:
 
 Among recent methods that recover materials and lights of indoor scenes, Factorized Inverse Path Tracing (Wu et al., [ICCV 2023](https://openaccess.thecvf.com/content/ICCV2023/html/Wu_Factorized_Inverse_Path_Tracing_for_Efficient_and_Accurate_Material-Lighting_Estimation_ICCV_2023_paper.html)) estimates them from photographs and a mesh with a path tracer and a factored form of light transport, and handles glossy materials. What is built here is narrower, matte surfaces only, and works on the surfels of the scan directly, with a division where those methods optimise.
 
+### The things in it
+
+The second stage finds which surfels move together ([`segment`](../src/wake/segment.ts)). It uses the positions and normals of the surfels and the surface colours of the first stage, and no learned model. It is built and measured, but its result is not yet used: see "Still to build".
+
+**What a camera saw.** The test room has surfels on every surface, also where no camera could have looked: under the sofa, on the underside of every book. Those are set aside first ([`hidden.ts`](../src/wake/hidden.ts)): a surfel that lies face on face with another surface, or from which no line of sight runs free for 0.75 m, and the rest is judged as a real scan would be.
+
+**Pairs.** Every two neighbouring surfels are compared ([`parts.ts`](../src/wake/parts.ts)). They are one smooth surface of one colour; one smooth surface of two colours; an outward edge, as between two faces of a box; an inward edge, as between a box and the floor it stands on; face on face; back to back, as the two sides of a sheet; a small step; or merely near each other. Solid things are mostly convex and meet their neighbours in creases that are not, which is the observation behind locally convex connected patches (Stein et al., "Object Partitioning using Local Convexity", CVPR 2014). The two surfels alone do not tell an outward edge from an inward one: the floor under a table leg and the lowest surfel of the leg look like the bottom edge of a box. What tells them apart is where each surface goes from there, so the test is made with the piece of surface around each surfel.
+
+**Parts.** Surfels of one smooth surface of one colour form a face. Two faces are joined into a part when more of the pairs between them are outward edges than inward ones. The vote matters: joining on single pairs lets one misjudged pair in a hundred thousand make one thing of a desk and the laptop on it.
+
+**Things.** Parts are cut too fine: a table is a top and four legs, a rug a field and its dots, a lamp a foot, a pole and a shade. Five rules, each of which says why two parts cannot be two things, put them together ([`objects.ts`](../src/wake/objects.ts)):
+
+- _Paint._ Two parts that meet only within one smooth surface, with no crease or step between them anywhere, are a pattern.
+- _Sheets._ A part that lies back to back with another is the other side of a thin sheet.
+- _Crumbs._ A part too small to pick up belongs to what it touches most.
+- _Pillars._ A part that carries another at its very top, on a top that does not show, and is slender, much smaller than its load or of the same colour, is a leg.
+- _Gravity._ The room was at rest when it was scanned. A part that nothing holds up, or whose middle is not over what holds it up, would have fallen, so it is fastened to what it touches most: a picture to its wall, a shade to its lamp, a shelf to the sides of its bookcase.
+
+What holds a thing up is mostly out of sight: no camera sees the underside of a book or the shelf under it. So a thing is taken to rest wherever it could: where it was seen to touch a surface that faces up; where its side stands straight over the side of something whose top does not show; and anywhere under it where, going straight down, the first surface met is not one that faces up (which would mean air). Reasoning about support and stability to segment indoor scenes goes back to Silberman et al., "Indoor Segmentation and Support Inference from RGBD Images" (ECCV 2012) and Jia et al., "3D-Based Reasoning with Blocks, Support, and Stability" (CVPR 2013).
+
+Whatever is larger than 2.5 m, or fastened to something that is, is the room itself. The surfels that were set aside are then given to the thing whose surface they continue.
+
+On the draft test room this takes about 30 seconds on one core, most of it the lines of sight. `npm run wake` prints the score against the true objects, counting an object as whole when one thing overlaps it by 75% or more (area in both over area in either), on the surface a camera can have seen:
+
+|                                    | Came out whole |
+| ---------------------------------- | -------------- |
+| Furniture, lamps and single things | 19 of 22       |
+| Books                              | 48 of 90       |
+| Blocks of the tower                | 0 of 24        |
+| All movable objects                | 67 of 136      |
+
+Whole are the sofa, the desk, both tables, the floor lamp and the desk lamp, the laptop, mug, pencil cup, vase, globe, plate, the three fruits, the magazine, the ball and both pillows. Of the surface that does not move, 82% comes out as the room; the rest is the bookcase, the rug and the window, which come out as things of their own. With the surfels no camera saw counted too, 53 of the 136 are whole.
+
+What this does not do:
+
+- **Things of one colour that lie flush are one thing.** The tower of blocks comes out as a single thing: the rounded edges between the blocks are 3 mm, the surfels on their faces 14 mm apart, and the colours of the few surfels on those edges run into each other. Books of one colour or one height standing side by side come out as one book.
+- **The chair comes out in three pieces**, the table lamp in two (its stem stands on its base the way a vase stands on a table) and the plant in three.
+- **A window set into a wall comes out as a thing**: seen from the room it sits in its opening as a book sits on a shelf.
+- **The surfels no camera saw are attached by a simpler rule** than the rest, and some end up with the wrong thing: the underside of a magazine goes to the table it lies on.
+- **Ideal scan**, as above: exact positions and normals. Noise has not been tried.
+
 ### Still to build
 
-- **Objects.** Grouping surfels into things that move together, filling the sides the camera never saw, and fitting collision shapes. Until then a woken room is one piece: its lamps switch and dim, and nothing can be carried.
+- **Rooms from the things.** Collision shapes for the things found, filling the sides the camera never saw, and writing them into the woken room. Until then a woken room is one piece: its lamps switch and dim, and nothing can be carried.
 - **Real scans.**
 
 The test room gives the true answer for each of these, so each can be measured as it is built.

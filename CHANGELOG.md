@@ -19,6 +19,8 @@ Notable changes to Roomwake. The format follows [Keep a Changelog](https://keepa
 
 ### Added
 
+- The wake finds the things in a scan: which surfels move together (`segment` in `src/wake/segment.ts`). It sets aside what no camera can have seen, sorts every pair of neighbouring surfels into one surface, an outward edge, an inward edge and so on, groups the surfels into parts, and joins the parts that cannot be two things by five rules, one of which is gravity: what would have fallen is fastened to something. `npm run wake` prints how many of the true objects came out whole (`scoreThings`): 67 of 136 on the draft test room. The things are not yet written into the woken room. See "The things in it" in `docs/how-it-works.md`.
+
 - Waking a scan, first stage (`src/wake`, `npm run wake`): from surfel positions and captured colours alone, the light that was arriving at every surfel during capture, the lamps the scan does not show, the surfaces that glow, and the surface colours with the light taken out. The result is a room file whose lights can be switched and dimmed in the demo, and a score against the true answers of the test room.
 - Pictures and a clip in the README, and the scripts that make them from the running demo: `scripts/media.ts` (stills) and `scripts/clip.ts` (an animated GIF, stepped frame by frame so that it comes out the same on any machine).
 - `toScan`, which strips a room down to what a scan holds, and `scoreWake`, which compares a woken room with the truth.

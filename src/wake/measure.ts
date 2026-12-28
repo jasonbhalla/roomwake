@@ -178,3 +178,72 @@ export function scoreWake(woken: Room, truth: Room): WakeScore {
     glowRight: glowMarked > 0 ? glowBoth / glowMarked : 1,
   };
 }
+
+export interface ThingScore {
+  /** Movable objects of the true room, and how many of them came out whole. */
+  objects: number;
+  whole: number;
+  /**
+   * For every true movable object, how well the best thing matches it: the area that is in
+   * both over the area that is in either, 1 for a perfect match.
+   */
+  overlaps: { name: string; overlap: number }[];
+  /** Of the area of what does not move, the share that came out as the room. */
+  room: number;
+  /** Things found, the room not counted. */
+  things: number;
+}
+
+/**
+ * Scores the things found in a scan (`segment`) against the objects of the room it was
+ * made from: `thing[k]` is the thing of surfel k of the true room, 0 for the room itself.
+ * An object came out whole when one thing overlaps it by `atLeast` or more. Surfels marked
+ * in `leaveOut` are not counted: pass `hidden` of the segmentation to score only the
+ * surface a camera can have seen.
+ */
+export function scoreThings(
+  thing: Uint32Array,
+  truth: Room,
+  atLeast = 0.75,
+  leaveOut?: Uint8Array,
+): ThingScore {
+  const t = truth.surfels;
+  if (thing.length !== t.count) throw new Error('One thing per surfel of the true room.');
+  const objectArea = new Float64Array(truth.objects.length);
+  const thingArea = new Map<number, number>();
+  const shared = new Map<number, number>();
+  // Both numberings fit in 2^24: a pair of them is one key.
+  const key = (o: number, th: number) => o * 16777216 + th;
+  for (let i = 0; i < t.count; i++) {
+    if (leaveOut?.[i]) continue;
+    const area = t.radius[i] * t.radius[i];
+    objectArea[t.object[i]] += area;
+    thingArea.set(thing[i], (thingArea.get(thing[i]) ?? 0) + area);
+    shared.set(key(t.object[i], thing[i]), (shared.get(key(t.object[i], thing[i])) ?? 0) + area);
+  }
+  const best = new Float64Array(truth.objects.length);
+  let still = 0;
+  let stillAsRoom = 0;
+  for (const [k, both] of shared) {
+    const o = Math.floor(k / 16777216);
+    const th = k % 16777216;
+    if (!truth.objects[o].dynamic) {
+      still += both;
+      if (th === 0) stillAsRoom += both;
+    } else if (th !== 0) {
+      const overlap = both / (objectArea[o] + (thingArea.get(th) as number) - both);
+      if (overlap > best[o]) best[o] = overlap;
+    }
+  }
+  const overlaps: ThingScore['overlaps'] = [];
+  for (const [o, object] of truth.objects.entries()) {
+    if (object.dynamic && objectArea[o] > 0) overlaps.push({ name: object.name, overlap: best[o] });
+  }
+  return {
+    objects: overlaps.length,
+    whole: overlaps.filter((o) => o.overlap >= atLeast).length,
+    overlaps,
+    room: still > 0 ? stillAsRoom / still : 1,
+    things: thingArea.size - (thingArea.has(0) ? 1 : 0),
+  };
+}

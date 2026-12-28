@@ -34,7 +34,7 @@ Roomwake turns a scan into a room that behaves like one:
 
 ## What does not work yet
 
-- **Waking a scan, the rest.** The light is recovered from the captured colours alone (above); the separate things are not yet. A room woken that way is one piece: its lamps switch and dim, but nothing can be carried. The demo's main room therefore still takes its objects, collision shapes, colours and lamps from the generator of the test room.
+- **Waking a scan, the rest.** The light is recovered from the captured colours alone (above). The separate things are found but not yet built into the woken room: from the scan alone, 67 of the test room's 136 movable objects come out whole, among them all the furniture but the chair, and half the books; a tower of blocks comes out as one thing ([how, and what fails](docs/how-it-works.md#the-things-in-it)). They have no collision shapes yet, so a room woken that way is still one piece: its lamps switch and dim, but nothing can be carried. The demo's main room therefore still takes its objects, collision shapes, colours and lamps from the generator of the test room.
 - **Real scans.** No importer yet. A real scan also has holes where the camera never looked (under the sofa, behind the bookcase), which the test room does not.
 - **Headsets**, and the **programming interface**: there is a page global for scripts (see [AGENTS.md](AGENTS.md)) but no stable API, command-line tool or MCP server yet.
 
@@ -79,7 +79,7 @@ Then open `http://localhost:4100/?room=./rooms/study-woken.rwk`. Its lights are 
 ## Roadmap
 
 1. **Hands on the test room**: carry a lamp, watch light and shadows follow, knock things over. _(done)_
-2. **Wake a scan by itself**: recover surface colours, lamps, objects and collision shapes from captured colours alone, and measure the result against the test room's known answers. _(The light is done: surface colours, glowing surfaces and hidden lamps. Objects are next.)_
+2. **Wake a scan by itself**: recover surface colours, lamps, objects and collision shapes from captured colours alone, and measure the result against the test room's known answers. _(The light is done: surface colours, glowing surfaces and hidden lamps. The things in a scan are found; giving them collision shapes is next.)_
 3. **Real scans**: import Gaussian-splat scans of real rooms.
 4. **Headsets**: WebXR, with your hands.
 5. **For programs and agents**: a JavaScript API, a command-line tool and an MCP server.

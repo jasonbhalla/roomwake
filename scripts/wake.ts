@@ -2,7 +2,7 @@
  * Wakes a scan: takes the light of the capture out of the colours, finds the lamps and the
  * surfaces that glow, and writes a room that can be lit anew.
  *
- *   node scripts/wake.ts [--in room.rwk] [--out woken.rwk] [--threads n]
+ *   node scripts/wake.ts [--in room.rwk] [--out woken.rwk] [--threads n] [--things no]
  *
  * The input is read as a scan: only where its surfels are and what colour they had when
  * captured is used. If the input is a test room, which also holds the true answers, the
@@ -11,8 +11,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { decodeRoom, encodeRoom } from '../src/scan/file.ts';
-import { scoreWake } from '../src/wake/measure.ts';
+import { scoreThings, scoreWake } from '../src/wake/measure.ts';
 import { toScan } from '../src/wake/scan.ts';
+import { segment } from '../src/wake/segment.ts';
 import { threadRunner } from '../src/wake/threads.ts';
 import { wake } from '../src/wake/wake.ts';
 
@@ -83,4 +84,43 @@ if (hasTruth) {
   console.log(
     `Glowing surfaces: ${pct(score.glowFound)} of the true ones found, ${pct(score.glowRight)} of those marked are true`,
   );
+}
+
+if (args.get('things') !== 'no') {
+  // Not yet part of the woken room: which surfels move together, from the woken colours.
+  const before = Date.now();
+  const seg = segment(result.room.surfels);
+  let seen = 0;
+  for (let i = 0; i < seg.hidden.length; i++) if (!seg.hidden[i]) seen++;
+  console.log(
+    `\nThings: ${seg.count - 1} found beside the room itself, from the ` +
+      `${seen.toLocaleString('en')} surfels a camera can have seen, ` +
+      `in ${((Date.now() - before) / 1000).toFixed(1)} s`,
+  );
+  if (hasTruth) {
+    const score = scoreThings(seg.thing, source, 0.75, seg.hidden);
+    const pct = (v: number) => `${(v * 100).toFixed(0)}%`;
+    console.log(
+      `  ${score.whole} of the ${score.objects} movable objects came out whole (one thing, overlap 75% or more); ` +
+        `${pct(score.room)} of what does not move came out as the room`,
+    );
+    console.log(
+      `  with the surfels no camera saw counted too: ${scoreThings(seg.thing, source).whole} of ${score.objects}`,
+    );
+    // By kind of object: "book 12" counts under "book".
+    const kinds = new Map<string, [number, number]>();
+    for (const o of score.overlaps) {
+      const kind = o.name.replace(/ \d+$/, '');
+      const k = kinds.get(kind) ?? [0, 0];
+      k[0] += o.overlap >= 0.75 ? 1 : 0;
+      k[1]++;
+      kinds.set(kind, k);
+    }
+    const some = [...kinds].filter(([, [whole, all]]) => whole < all);
+    console.log(
+      some.length === 0
+        ? '  all of them'
+        : `  not whole: ${some.map(([kind, [whole, all]]) => `${kind} (${all - whole} of ${all})`).join(', ')}`,
+    );
+  }
 }
