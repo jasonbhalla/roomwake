@@ -376,6 +376,8 @@ export async function buildRoom(scene: Scene, opts: BuildOptions): Promise<Room>
   const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => key[a] - key[b]);
 
   const s = createSurfels(n);
+  const bulbShare = new Uint8Array(n * 3);
+  s.bulbShare = bulbShare;
   const collision = collisionShapes(scene, soup);
   const objects = collision.objects;
   for (let k = 0; k < n; k++) {
@@ -409,6 +411,9 @@ export async function buildRoom(scene: Scene, opts: BuildOptions): Promise<Room>
       s.albedo[k * 3 + c] = albedo;
       s.emission[k * 3 + c] = emission;
       s.color[k * 3 + c] = (albedo * irradiance) / Math.PI + emission;
+      if (irradiance > 0) {
+        bulbShare[k * 3 + c] = Math.round(255 * Math.min(1, light.bulb[i * 3 + c] / irradiance));
+      }
     }
   }
 

@@ -367,6 +367,12 @@ export async function wake(scan: Room, opts: WakeOptions = {}): Promise<WakeResu
   out.normal.set(s.normal);
   out.radius.set(s.radius);
   out.color.set(s.color);
+  // How much of each surfel's light came straight from the lamps that were found.
+  const bulbShare = new Uint8Array(n * 3);
+  for (let k = 0; k < n * 3; k++) {
+    if (E[k] > 0) bulbShare[k] = Math.round(255 * Math.min(1, found.light[k] / E[k]));
+  }
+  out.bulbShare = bulbShare;
 
   // Surfels with next to no light, and covered ones: their colour cannot be told from the
   // capture.

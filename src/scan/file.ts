@@ -89,6 +89,7 @@ export function encodeRoom(room: Room): Uint8Array {
     hulls,
     shell: room.shell,
   };
+  if (s.bulbShare) arrays.bulbShare = s.bulbShare;
 
   const header: Header = {
     format: 'roomwake.room',
@@ -170,6 +171,7 @@ export function decodeRoom(bytes: Uint8Array): Room {
     shell: get<Float32Array>('shell'),
     meta: header.meta,
   };
+  if (header.arrays.bulbShare) room.surfels.bulbShare = get<Uint8Array>('bulbShare');
   validateRoom(room);
   return room;
 }
@@ -201,6 +203,9 @@ export function validateRoom(room: Room): void {
     if (array.length !== n * per) {
       fail(`"${name}" holds ${array.length} values, expected ${n * per}`);
     }
+  }
+  if (s.bulbShare && s.bulbShare.length !== n * 3) {
+    fail(`"bulbShare" holds ${s.bulbShare.length} values, expected ${n * 3}`);
   }
   if (room.objects.length === 0) fail('there are no objects (object 0 is the room itself)');
   if (room.objects.length > 65535) fail('there are more than 65535 objects');

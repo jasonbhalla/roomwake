@@ -299,6 +299,10 @@ export class Tracer {
   dr = 0;
   dg = 0;
   db = 0;
+  /** Result of the last `direct` call: the part of that light that came from the bulbs. */
+  br = 0;
+  bg = 0;
+  bb = 0;
   /** Result of the last `direct` call: light from promoted surfaces (one bounce). */
   pr = 0;
   pg = 0;
@@ -395,6 +399,9 @@ export class Tracer {
       g += bulbs[i + 5] * w;
       b += bulbs[i + 6] * w;
     }
+    this.br = r;
+    this.bg = g;
+    this.bb = b;
 
     let qr = 0;
     let qg = 0;

@@ -61,20 +61,23 @@ A bulb's position is in the frame of its object. `intensity` is radiant intensit
 
 Element types are `f32`, `u32`, `u16`, `i16` and `u8`. A reader should ignore arrays it does not know.
 
-| Name       | Type  | Per surfel | Meaning                                                                                 |
-| ---------- | ----- | ---------- | --------------------------------------------------------------------------------------- |
-| `position` | `f32` | 3          | Centre, in the frame of the surfel's object                                             |
-| `normal`   | `i16` | 2          | Unit normal, octahedral encoding (below), same frame                                    |
-| `radius`   | `f32` | 1          | Disk radius in metres                                                                   |
-| `color`    | `u16` | 3          | Colour as captured: radiance, linear RGB, IEEE half floats                              |
-| `albedo`   | `u8`  | 3          | Diffuse reflectance, linear RGB in [0, 1], stored as `round(255 · √value)`              |
-| `emission` | `u16` | 3          | Radiance emitted at full power, linear RGB, half floats                                 |
-| `object`   | `u16` | 1          | Index of the surfel's object                                                            |
-| `emitter`  | `u8`  | 1          | 0 if the surfel does not glow, else its emitter's index plus one                        |
-| `hulls`    | `f32` | –          | Collision hull vertices (xyz), in object frames; indexed by the objects' `hulls` ranges |
-| `shell`    | `f32` | –          | Collision triangles of the room itself, 9 floats each, world frame                      |
+| Name        | Type  | Per surfel | Meaning                                                                                                                                                |
+| ----------- | ----- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `position`  | `f32` | 3          | Centre, in the frame of the surfel's object                                                                                                            |
+| `normal`    | `i16` | 2          | Unit normal, octahedral encoding (below), same frame                                                                                                   |
+| `radius`    | `f32` | 1          | Disk radius in metres                                                                                                                                  |
+| `color`     | `u16` | 3          | Colour as captured: radiance, linear RGB, IEEE half floats                                                                                             |
+| `albedo`    | `u8`  | 3          | Diffuse reflectance, linear RGB in [0, 1], stored as `round(255 · √value)`                                                                             |
+| `emission`  | `u16` | 3          | Radiance emitted at full power, linear RGB, half floats                                                                                                |
+| `object`    | `u16` | 1          | Index of the surfel's object                                                                                                                           |
+| `emitter`   | `u8`  | 1          | 0 if the surfel does not glow, else its emitter's index plus one                                                                                       |
+| `bulbShare` | `u8`  | 3          | Optional. Of the light that fell on the surfel when captured, the share that came straight from the room's bulbs, per channel, as `round(255 · share)` |
+| `hulls`     | `f32` | –          | Collision hull vertices (xyz), in object frames; indexed by the objects' `hulls` ranges                                                                |
+| `shell`     | `f32` | –          | Collision triangles of the room itself, 9 floats each, world frame                                                                                     |
 
 Surfels are sorted by object, so each object owns one contiguous range.
+
+`bulbShare` is what lets the live light be matched to the captured light ([how it works](how-it-works.md#light-that-bounces)): the rest of a surfel's captured light came from other surfaces, and that is the part the bounced light has to reproduce. A room without the array still works; its bounced light is used as computed. A room with no bulbs needs none, since all of its light came from surfaces.
 
 ### Octahedral normals
 

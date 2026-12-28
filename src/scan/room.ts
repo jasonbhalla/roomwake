@@ -27,6 +27,13 @@ export interface Surfels {
   object: Uint16Array;
   /** 0 when the surfel does not glow, else the index of its emitter plus one. */
   emitter: Uint8Array;
+  /**
+   * Optional. Of the light that fell on the surfel when it was captured, the share that came
+   * straight from the room's bulbs: rgb per surfel, 0 to 255 for none to all. The rest came
+   * from other surfaces, glowing or lit. With it, the live light can be matched to the
+   * capture (see `src/light/calibrate.ts`).
+   */
+  bulbShare?: Uint8Array;
 }
 
 export interface RoomObject {

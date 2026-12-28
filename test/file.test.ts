@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeRoom, encodeRoom } from '../src/scan/file.ts';
+import { decodeRoom, encodeRoom, validateRoom } from '../src/scan/file.ts';
 import { createSurfels, type Room } from '../src/scan/room.ts';
 
 function tinyRoom(): Room {
@@ -73,6 +73,16 @@ describe('room files', () => {
       expect(back.surfels.normal[i]).toBeCloseTo(room.surfels.normal[i], 3);
     }
     expect(back.surfels.emission[12]).toBeCloseTo(4, 1);
+  });
+
+  it('keeps the share of light that came straight from bulbs, when a room has it', () => {
+    const room = tinyRoom();
+    expect(decodeRoom(encodeRoom(room)).surfels.bulbShare).toBeUndefined();
+    room.surfels.bulbShare = Uint8Array.from({ length: 15 }, (_, i) => i * 17);
+    const back = decodeRoom(encodeRoom(room));
+    expect(Array.from(back.surfels.bulbShare ?? [])).toEqual(Array.from(room.surfels.bulbShare));
+    room.surfels.bulbShare = new Uint8Array(14);
+    expect(() => validateRoom(room)).toThrow(/bulbShare/);
   });
 
   it('rejects rooms that are not consistent with themselves', () => {

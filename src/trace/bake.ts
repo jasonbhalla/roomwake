@@ -29,6 +29,8 @@ export interface BakePoints {
 export interface BakeResult {
   /** Irradiance straight from the bulbs and the glowing surfaces, rgb per point. */
   direct: Float32Array;
+  /** The part of `direct` that came from the bulbs. */
+  bulb: Float32Array;
   /** Irradiance that bounced off at least one surface first, rgb per point. */
   indirect: Float32Array;
   /** Share of the rays that landed where no point could be read (should be near zero). */
@@ -57,6 +59,7 @@ export interface BakeJob {
   seed: number;
   /** Out of 'direct': light from bulbs and glowing surfaces, and from promoted surfaces. */
   direct: Float32Array;
+  bulb: Float32Array;
   promoted: Float32Array;
   /** Albedo × (direct + promoted), read by 'walk' and 'gather'. */
   lit: Float32Array;
@@ -81,7 +84,7 @@ function smoothRadius(most: number, reach: number): number {
 /** Takes chunks of points from the shared counter until none are left. */
 export function runBakeJob(job: BakeJob, slot: number, onChunk?: (points: number) => void): void {
   const tracer = new Tracer(job.scene, job.seed);
-  const { grid, surface, settings, direct, promoted, lit, bounced, out, reach } = job;
+  const { grid, surface, settings, direct, bulb, promoted, lit, bounced, out, reach } = job;
   const P = grid.position;
   const N = grid.normal;
   const chunks = Math.ceil(grid.count / job.chunk);
@@ -99,6 +102,9 @@ export function runBakeJob(job: BakeJob, slot: number, onChunk?: (points: number
         direct[k] = tracer.dr;
         direct[k + 1] = tracer.dg;
         direct[k + 2] = tracer.db;
+        bulb[k] = tracer.br;
+        bulb[k + 1] = tracer.bg;
+        bulb[k + 2] = tracer.bb;
         promoted[k] = tracer.pr;
         promoted[k + 1] = tracer.pg;
         promoted[k + 2] = tracer.pb;
@@ -232,6 +238,7 @@ export async function bakeIrradiance(
     settings,
     seed: opts.seed ?? 1,
     direct: floats(n * 3),
+    bulb: floats(n * 3),
     promoted: floats(n * 3),
     lit: floats(n * 3),
     bounced: floats(n * 3),
@@ -280,5 +287,10 @@ export async function bakeIrradiance(
     landed += job.tally[t];
     lost += job.tally[t + 1];
   }
-  return { direct: new Float32Array(job.direct), indirect, lost: landed > 0 ? lost / landed : 0 };
+  return {
+    direct: new Float32Array(job.direct),
+    bulb: new Float32Array(job.bulb),
+    indirect,
+    lost: landed > 0 ? lost / landed : 0,
+  };
 }
