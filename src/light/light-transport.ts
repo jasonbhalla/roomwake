@@ -15,8 +15,6 @@ export interface LightTransportOptions {
   workers?: number;
   /** Upper bound on the number of occluding disks (the room's surfels are thinned to this). */
   maxOccluders?: number;
-  /** Surface area a surfel stands for, as a multiple of its radius squared. */
-  areaPerRadiusSquared?: number;
 }
 
 interface Pending {

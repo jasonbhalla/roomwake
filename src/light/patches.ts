@@ -10,12 +10,13 @@ import { quatRotate } from '../math/vec.ts';
 import type { PatchData } from '../render/renderer.ts';
 import type { Room } from '../scan/room.ts';
 import { buildDiskBvh, DiskBvh } from '../trace/bvh.ts';
+import { surfelAreas } from './area.ts';
 
 export interface PatchOptions {
   /** Edge of the grid cells that bound a patch, in metres. */
   size?: number;
-  /** Surface area a surfel stands for, as a multiple of its radius squared. */
-  areaPerRadiusSquared?: number;
+  /** Surface area each surfel stands for, m². Estimated from the surfel density when absent. */
+  areas?: Float32Array;
   /** Surfaces closer than this along their normal (metres) may share a patch. */
   slab?: number;
 }
@@ -82,11 +83,19 @@ function facing(nx: number, ny: number, nz: number): number {
   return nz >= 0 ? 4 : 5;
 }
 
-export function buildPatches(room: Room, opts: PatchOptions = {}): PatchData {
+/** Patches, plus which patch every surfel is a member of. */
+export interface Patches extends PatchData {
+  member: Int32Array;
+}
+
+export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
   const s = room.surfels;
   const size = opts.size ?? 0.3;
-  const areaK =
-    opts.areaPerRadiusSquared ?? (room.meta.areaPerRadiusSquared as number | undefined) ?? 0.8;
+  let areas = opts.areas;
+  if (!areas) {
+    areas = new Float32Array(s.count);
+    for (const o of room.objects) surfelAreas(s, o.first, o.count, {}, areas);
+  }
   const slab = opts.slab ?? 0.04;
   const covered = coveredSurfels(room);
 
@@ -165,7 +174,7 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): PatchData {
       ]);
     }
     surfelPatch[i] = p;
-    const a = areaK * s.radius[i] * s.radius[i];
+    const a = areas[i];
     const c = acc[p];
     c[0] += a;
     c[1] += x * a;
@@ -184,8 +193,9 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): PatchData {
 
   const count = acc.length;
   if (count > 65535) throw new Error(`Too many patches (${count}); use a larger patch size.`);
-  const data: PatchData = {
+  const data: Patches = {
     count,
+    member: surfelPatch,
     position: new Float32Array(count * 3),
     normal: new Float32Array(count * 3),
     radius: new Float32Array(count),
