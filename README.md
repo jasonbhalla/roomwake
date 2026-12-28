@@ -40,7 +40,7 @@ You need [Node.js](https://nodejs.org) 22.18 or newer and a browser with WebGL2.
 git clone https://github.com/jasonbhalla/roomwake.git
 cd roomwake
 npm install
-npm run room   # builds the test room: about half a minute, or `npm run room -- --quality good` for a finer one
+npm run room   # builds the test room: about 40 seconds, or `npm run room -- --quality good` for a finer one
 npm run dev    # then open http://localhost:4100/
 ```
 

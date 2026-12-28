@@ -417,8 +417,9 @@ export function study(): Scene {
     at: [0, 0.117, -0.143],
     rot: lid,
   });
-  laptop.part(box(0.295, 0.19, 0.001), glow('screen', rgb(0x9fb6d6), [1.5, 1.9, 2.5], 0.6), {
-    at: [0, 0.118, -0.1385],
+  // The screen is sunk into the lid, so that only its front shows.
+  laptop.part(box(0.295, 0.19, 0.002), glow('screen', rgb(0x9fb6d6), [1.5, 1.9, 2.5], 0.6), {
+    at: [0, 0.11785, -0.13898],
     rot: lid,
     emitter: screenLight,
   });

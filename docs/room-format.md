@@ -22,7 +22,7 @@ All numbers are little-endian.
   "format": "roomwake.room",
   "version": 1,
   "name": "study",
-  "surfels": 234184, // number of surfels
+  "surfels": 379860, // number of surfels
   "objects": [
     {
       "name": "room", // object 0 is the room itself and never moves

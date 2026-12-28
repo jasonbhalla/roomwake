@@ -10,7 +10,7 @@ You need [Node.js](https://nodejs.org) 22.18 or newer. Nothing else: no build to
 git clone https://github.com/jasonbhalla/roomwake.git
 cd roomwake
 npm install
-npm run room   # builds the test room into demo/public/rooms/ (about half a minute)
+npm run room   # builds the test room into demo/public/rooms/ (about 40 seconds)
 npm run dev    # serves the demo at http://localhost:4100/
 ```
 

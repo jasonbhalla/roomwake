@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { traceScene } from '../src/scene/build.ts';
 import { glow, solid } from '../src/scene/material.ts';
-import { box, plane } from '../src/scene/mesh.ts';
+import { box, cylinder, plane } from '../src/scene/mesh.ts';
 import { RADIUS_PER_SPACING, sampleSurfaces } from '../src/scene/sample.ts';
 import { flatten, Scene } from '../src/scene/scene.ts';
 import { bakeIrradiance } from '../src/trace/bake.ts';
@@ -147,5 +147,29 @@ describe('surfel sampling', () => {
     }
     expect(closest).toBeGreaterThan(spacing * 0.99);
     expect(s.radius[0]).toBeCloseTo(spacing * RADIUS_PER_SPACING, 5);
+  });
+
+  it('covers thin and tightly curved things with smaller surfels', () => {
+    const scene = new Scene('things');
+    const grey = solid('grey', [0.5, 0.5, 0.5]);
+    const spacing = 0.02;
+    // A wide plate, a slat 3 cm wide, a strip 1 cm wide and a pole 2.4 cm thick.
+    scene.object('plate').part(plane(1, 1), grey);
+    scene.object('slat', { at: [0, 1, 0] }).part(plane(0.03, 1), grey);
+    scene.object('strip', { at: [0, 2, 0] }).part(plane(0.01, 1), grey);
+    scene.object('pole', { at: [2, 0.5, 0] }).part(cylinder(0.012, 1, 16), grey);
+    const s = sampleSurfaces(flatten(scene), { spacing, seed: 2 });
+    const widest = [0, 0, 0, 0, 0];
+    for (let i = 0; i < s.count; i++) {
+      widest[s.object[i]] = Math.max(widest[s.object[i]], s.radius[i]);
+    }
+    const full = spacing * RADIUS_PER_SPACING;
+    // Object 0 is the room itself, which is empty here.
+    expect(widest[1]).toBeCloseTo(full, 5);
+    expect(widest[2]).toBeCloseTo(full / 2, 5);
+    expect(widest[3]).toBeCloseTo(full / 4, 5);
+    // No disk on the pole is wider than the pole.
+    expect(widest[4]).toBeCloseTo(full / 4, 5);
+    expect(widest[4]).toBeLessThan(0.012);
   });
 });

@@ -82,7 +82,7 @@ The renderer has one number, `wake`, from 0 to 1. At 0 every surfel shows the co
 Checking a system like this against real scans alone is hard, because for a real room nobody knows the true albedo of the sofa. So Roomwake builds its own rooms with known answers ([`src/scene`](../src/scene), [`src/trace`](../src/trace)):
 
 1. A furnished room is modelled from simple shapes with procedural materials.
-2. Its surfaces are covered evenly in surfels (Poisson-disk sampling: no two closer than a set spacing).
+2. Its surfaces are covered evenly in surfels (Poisson-disk sampling: no two closer than a set spacing). Thin things and tightly curved ones, such as the pole of a lamp or the rounded edge of a cushion, get smaller surfels, down to a quarter of the spacing, so that no disk is much wider than the thing it lies on.
 3. A **light simulation** works out the light arriving at every surfel, including all bounces, and stores `ρ · E / π` as the captured colour, exactly what a scan would hold.
 
 The simulation ([`src/trace/irradiance.ts`](../src/trace/irradiance.ts)) traces rays against the modelled triangles on the CPU, in three passes over the surfels:

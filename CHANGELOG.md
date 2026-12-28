@@ -7,6 +7,7 @@ Notable changes to Roomwake. The format follows [Keep a Changelog](https://keepa
 ### Changed
 
 - The test room's light is now a converged solution: bounces are followed until the light is absorbed (they were cut off after four to six), glowing surfaces are summed exactly piece by piece, and bounced light is averaged only within one surface and only as far as it stays even. Rooms come out brighter, and thin things lying on others (the rug) are no longer darkened by the hidden surface under them. Two new tests hold the simulation to exact answers: a glowing box, and a closed room that must absorb exactly what its bulb gives off.
+- The test room covers thin and tightly curved things with smaller surfels, down to a quarter of the spacing. A lamp's pole used to be drawn with disks wider than itself, which blocked light that should have passed it. The draft room now has about 380,000 surfels (it had 234,000) and takes about 40 seconds to build.
 - Patch areas for the live bounced light are measured from how densely the surfels lie, with a correction at the rims of surfaces, not assumed from their radius.
 
 ### Added
