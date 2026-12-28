@@ -34,7 +34,16 @@ describe('patches', async () => {
     }
     expect(underRug).toBeGreaterThan(100);
     expect(underChest).toBeGreaterThan(20);
-    expect(room.objects[chest].name).toBe('chest');
+    // Patches remember which thing lay on them, so that they wake when it is moved.
+    let floorUnderChest = 0;
+    for (let p = 0; p < patches.count; p++) {
+      const by = patches.coveredBy[p];
+      expect(by >= 0).toBe(patches.covered[p] === COVERED_BY_OTHER);
+      if (by === chest && patches.object[p] === 0 && patches.normal[p * 3 + 1] > 0.9) {
+        floorUnderChest++;
+      }
+    }
+    expect(floorUnderChest).toBeGreaterThan(0);
   });
 
   it('keep what is sealed in the dark out of the light altogether', () => {

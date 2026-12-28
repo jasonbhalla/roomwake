@@ -31,7 +31,8 @@ export interface PatchOptions {
  *
  * 0 for open surfels, `COVERED_BY_OWN` where another part of the surfel's own object
  * covers it (for good: the two move together), `COVERED_BY_OTHER` where another object
- * does (until one of them is moved).
+ * does (until one of them is moved). `coverer`, if given, receives the object that covers
+ * each covered surfel.
  */
 export const COVERED_BY_OWN = 1;
 export const COVERED_BY_OTHER = 2;
@@ -44,7 +45,7 @@ export const SEALED = 3;
 /** Sealed surfels reflected less than this share of the room's average. */
 const SEALED_BELOW = 0.02;
 
-export function coveredSurfels(room: Room, reach = 0.05): Uint8Array {
+export function coveredSurfels(room: Room, reach = 0.05, coverer?: Uint16Array): Uint8Array {
   const s = room.surfels;
   const n = s.count;
   const position = new Float32Array(n * 3);
@@ -78,7 +79,9 @@ export function coveredSurfels(room: Room, reach = 0.05): Uint8Array {
       normal[i * 3 + 2],
       reach,
     );
-    if (by >= 0) covered[i] = s.object[by] === s.object[i] ? COVERED_BY_OWN : COVERED_BY_OTHER;
+    if (by < 0) continue;
+    covered[i] = s.object[by] === s.object[i] ? COVERED_BY_OWN : COVERED_BY_OTHER;
+    if (coverer) coverer[i] = s.object[by];
   }
   return covered;
 }
@@ -98,8 +101,10 @@ export interface Patches extends PatchData {
   member: Int32Array;
   /** Surface area each surfel stands for, m². */
   areas: Float32Array;
-  /** Per patch: 0, `COVERED_BY_OWN` or `COVERED_BY_OTHER`, as its surfels were captured. */
+  /** Per patch: 0, `COVERED_BY_OWN`, `COVERED_BY_OTHER` or `SEALED`, as its surfels were captured. */
   covered: Uint8Array;
+  /** Per patch: the other object that lay on it when captured, or -1. */
+  coveredBy: Int32Array;
   /** Surfels standing for each patch between near patches, in the patch's object's frame. */
   samples: PatchSamples;
   /** Radiosity of every patch when the room was captured (π × its mean captured colour). */
@@ -118,7 +123,10 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
   const s = room.surfels;
   const size = opts.size ?? 0.3;
   const slab = opts.slab ?? 0.04;
-  const covered = coveredSurfels(room);
+  const coverer = new Uint16Array(s.count);
+  const covered = coveredSurfels(room, undefined, coverer);
+  /** The other object that lies on surfel i, or -1. */
+  const under = (i: number) => (covered[i] === COVERED_BY_OTHER ? coverer[i] : -1);
   let areas = opts.areas;
   if (!areas) {
     // A covered surface and what lies on it are two surfaces, however close.
@@ -196,7 +204,7 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
     const key =
       covered[i] === SEALED
         ? 'sealed'
-        : `${s.object[i]}|${ix}|${iy}|${iz}|${face}|${depth}|${s.emitter[i]}|${covered[i]}`;
+        : `${s.object[i]}|${ix}|${iy}|${iz}|${face}|${depth}|${s.emitter[i]}|${covered[i]}|${under(i)}`;
     let p = index.get(key);
     if (p === undefined) {
       p = acc.length;
@@ -227,6 +235,7 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
         0,
         0,
         0,
+        under(i),
       ]);
     }
     surfelPatch[i] = p;
@@ -260,6 +269,7 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
     member: surfelPatch,
     areas,
     covered: new Uint8Array(count),
+    coveredBy: new Int32Array(count).fill(-1),
     position: new Float32Array(count * 3),
     normal: new Float32Array(count * 3),
     radius: new Float32Array(count),
@@ -369,7 +379,10 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
     }
   }
   const patchCovered = data.covered;
-  for (let p = 0; p < count; p++) patchCovered[p] = acc[p][18];
+  for (let p = 0; p < count; p++) {
+    patchCovered[p] = acc[p][18];
+    data.coveredBy[p] = acc[p][25];
+  }
 
   // Every surfel blends the three nearest patches of its object that face its way.
   const best = new Int32Array(3);
@@ -400,8 +413,12 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
               data.normal[p * 3] * nx + data.normal[p * 3 + 1] * ny + data.normal[p * 3 + 2] * nz;
             if (cos < 0.6) continue;
             // Emitting and non-emitting surfaces do not share light values, nor do covered
-            // and open ones.
-            if (data.emitter[p] > 0 !== s.emitter[i] > 0 || patchCovered[p] !== covered[i])
+            // and open ones, nor what lies under one thing and what lies under another.
+            if (
+              data.emitter[p] > 0 !== s.emitter[i] > 0 ||
+              patchCovered[p] !== covered[i] ||
+              data.coveredBy[p] !== under(i)
+            )
               continue;
             const ex = data.position[p * 3] - x;
             const ey = data.position[p * 3 + 1] - y;

@@ -55,7 +55,12 @@ export class LightTransport {
     this.rest = capturePoses(room);
     this.floor = gainFloor(patches);
     this.objectPatches = room.objects.map(() => []);
-    for (let p = 0; p < patches.count; p++) this.objectPatches[patches.object[p]].push(p);
+    for (let p = 0; p < patches.count; p++) {
+      this.objectPatches[patches.object[p]].push(p);
+      // What a thing lay on is uncovered the moment the thing is moved: the light of those
+      // patches is redone together with the thing's own.
+      if (patches.coveredBy[p] >= 0) this.objectPatches[patches.coveredBy[p]].push(p);
+    }
 
     const thin = thinOccluders(room, opts.maxOccluders, patches.member);
     const occluders = { ...thin, patch: thin.patch ?? new Int32Array(thin.count) };
