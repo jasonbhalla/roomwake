@@ -22,12 +22,27 @@ export interface Part {
   textureOffset: Vec3;
   /** Index into `Scene.emitters` when this part glows as part of a light source, else -1. */
   emitter: number;
+  /** kg/m³ for this part's collision shape; the object's density when absent. */
+  density?: number;
+  /**
+   * What the part collides as: its own convex hull (the default), the convex hull of
+   * another mesh given in the part's frame, a sphere about its origin, or nothing.
+   */
+  collider: Mesh | 'hull' | 'sphere' | 'none';
 }
 
 export interface PartOptions {
   at?: Vec3;
   rot?: Quat;
   emitter?: Emitter;
+  /** kg/m³, when the part is much lighter or heavier than the rest of its object. */
+  density?: number;
+  /**
+   * Collision shape. The convex hull of a hollow thing is solid, so a thin shell is
+   * better given a light density, and a dish a flat stand-in. 'sphere' for balls, which
+   * should roll. 'none' for parts that lie inside or on another part.
+   */
+  collider?: Mesh | 'hull' | 'sphere' | 'none';
 }
 
 /** A light source that can be switched and dimmed as one thing. */
@@ -51,6 +66,8 @@ export class SceneObject {
   dynamic: boolean;
   /** kg/m³, used with the collision shape to get the mass. */
   density: number;
+  friction?: number;
+  restitution?: number;
 
   readonly id: number;
   readonly name: string;
@@ -64,6 +81,8 @@ export class SceneObject {
     this.rotation = opts.rot ?? quatIdentity();
     this.dynamic = opts.dynamic ?? false;
     this.density = opts.density ?? 500;
+    this.friction = opts.friction;
+    this.restitution = opts.restitution;
   }
 
   /** Adds a primitive painted with a material. */
@@ -74,8 +93,12 @@ export class SceneObject {
       material,
       rotation: opts.rot ?? quatIdentity(),
       position: opts.at ?? [0, 0, 0],
-      textureOffset: [(k * 7.13) % 50, (k * 3.71) % 50, (k * 5.29) % 50],
+      textureOffset: material.placed
+        ? [0, 0, 0]
+        : [(k * 7.13) % 50, (k * 3.71) % 50, (k * 5.29) % 50],
       emitter: opts.emitter ? opts.emitter.id : -1,
+      density: opts.density,
+      collider: opts.collider ?? 'hull',
     });
     return this;
   }
@@ -91,6 +114,10 @@ export interface ObjectOptions {
   rot?: Quat;
   dynamic?: boolean;
   density?: number;
+  /** Coefficient of friction. */
+  friction?: number;
+  /** Bounciness, 0 to 1. */
+  restitution?: number;
 }
 
 export class Scene {

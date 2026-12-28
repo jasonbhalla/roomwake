@@ -214,6 +214,14 @@ export function validateRoom(room: Room): void {
     for (const hull of o.hulls) {
       if (hull.length % 3 !== 0) fail(`a collision hull of object ${i} is not a list of points`);
     }
+    if (o.hullDensity && o.hullDensity.length !== o.hulls.length) {
+      fail(`object ${i} gives ${o.hullDensity.length} densities for ${o.hulls.length} hulls`);
+    }
+    for (const sphere of o.spheres ?? []) {
+      if (!(sphere.radius > 0) || !sphere.centre?.every(Number.isFinite)) {
+        fail(`a collision sphere of object ${i} has no size or no place`);
+      }
+    }
   }
   if (next !== n) fail('the objects do not cover all surfels');
   for (const [i, o] of room.objects.entries()) {

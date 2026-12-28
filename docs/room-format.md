@@ -32,7 +32,12 @@ All numbers are little-endian.
       "rotation": [0, 0, 0, 1], // quaternion x, y, z, w
       "first": 0, // the object's surfels are [first, first + count)
       "count": 80211,
-      "hulls": [[0, 24]] // collision shape: convex hulls as [first float, float count] into "hulls"
+      "hulls": [[0, 24]], // collision shape: convex hulls as [first float, float count] into "hulls"
+      // Optional, for objects that need them:
+      "hullDensity": [7800], // kg/m³ per hull, when parts differ (a lamp's iron foot, its paper shade)
+      "spheres": [{ "centre": [0, 0.11, 0], "radius": 0.11 }], // round parts: they roll, hulls do not
+      "friction": 0.6, // coefficient of friction (0.6 when absent)
+      "restitution": 0.1 // share of its speed kept in a bounce (0.1 when absent)
     }
   ],
   "emitters": [

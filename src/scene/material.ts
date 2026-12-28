@@ -19,6 +19,12 @@ export interface Material {
    * coarsely (plain walls), smaller values more finely (small detailed things).
    */
   spacing?: number;
+  /**
+   * The pattern is laid out in the part's own coordinates (a rug's border, a painting).
+   * Other materials are shifted by a different amount on every part, so that two planks
+   * do not show the same grain.
+   */
+  placed?: boolean;
 }
 
 /** sRGB hex colour (0xRRGGBB) to linear RGB. */
@@ -139,6 +145,7 @@ export function rug(
   return {
     name,
     spacing: 0.9,
+    placed: true,
     albedo: (p) => {
       const x = p[0] / (w / 2);
       const z = p[2] / (d / 2);
@@ -198,6 +205,7 @@ export function painting(
   return {
     name,
     spacing: 0.5,
+    placed: true,
     albedo: (p) => {
       const x = p[0] / w + 0.5;
       const y = p[1] / h + 0.5;

@@ -84,6 +84,23 @@ describe('room files', () => {
     expect(() => decodeRoom(encodeRoom(other))).toThrow(/emitter/);
   });
 
+  it('keeps the parts of a collision shape, and rejects ones that make no sense', () => {
+    const room = tinyRoom();
+    room.objects[1].friction = 0.3;
+    room.objects[1].hullDensity = [7800];
+    room.objects[1].spheres = [{ centre: [0, 0.1, 0], radius: 0.05 }];
+    const back = decodeRoom(encodeRoom(room));
+    expect(back.objects[1].friction).toBe(0.3);
+    expect(back.objects[1].hullDensity).toEqual([7800]);
+    expect(back.objects[1].spheres).toEqual([{ centre: [0, 0.1, 0], radius: 0.05 }]);
+
+    room.objects[1].spheres = [{ centre: [0, 0.1, 0], radius: 0 }];
+    expect(() => decodeRoom(encodeRoom(room))).toThrow(/sphere/);
+    room.objects[1].spheres = undefined;
+    room.objects[1].hullDensity = [1, 2];
+    expect(() => decodeRoom(encodeRoom(room))).toThrow(/densities/);
+  });
+
   it('rejects files that are not rooms', () => {
     expect(() => decodeRoom(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]))).toThrow();
   });

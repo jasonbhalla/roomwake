@@ -35,6 +35,10 @@ export interface RoomObject {
   dynamic: boolean;
   /** kg/m³. */
   density: number;
+  /** Coefficient of friction; 0.6 when absent. */
+  friction?: number;
+  /** How much of its speed the object keeps when it bounces, 0 to 1; 0.1 when absent. */
+  restitution?: number;
   /** Pose when the room was captured. */
   position: Vec3;
   rotation: Quat;
@@ -43,6 +47,10 @@ export interface RoomObject {
   count: number;
   /** Collision shape in the object's frame: a union of convex hulls, xyz per vertex. */
   hulls: Float32Array[];
+  /** kg/m³ per hull, when the parts of the object differ; `density` for all when absent. */
+  hullDensity?: number[];
+  /** Round parts of the collision shape, in the object's frame. They roll; hulls do not. */
+  spheres?: { centre: Vec3; radius: number; density?: number }[];
 }
 
 export interface RoomEmitter {

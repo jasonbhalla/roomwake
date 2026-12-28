@@ -7,6 +7,7 @@
  * that rooms recovered from scans are compared with.
  */
 import { quatConjugate, quatRotate, sub, type Vec3 } from '../math/vec.ts';
+import { Physics, simplifyHull } from '../physics/physics.ts';
 import { createSurfels, type Room, type RoomObject } from '../scan/room.ts';
 import { bakeIrradiance } from '../trace/bake.ts';
 import { buildTriangleBvh } from '../trace/bvh.ts';
@@ -22,6 +23,8 @@ import { sampleSurfaces, triangleMaterials } from './sample.ts';
 import { flatten, type Scene, type TriangleSoup } from './scene.ts';
 
 export interface BuildOptions {
+  /** Let the scene come to rest under gravity before capturing it. On unless set to false. */
+  settle?: boolean;
   /** Base distance between surfels in metres. */
   spacing: number;
   bake: BakeSettings;
@@ -225,7 +228,115 @@ export function smoothOverSurface(
   return out;
 }
 
+/**
+ * The objects of a scene with their collision shapes (one convex hull or sphere per part),
+ * and the static geometry as triangles. Surfel ranges are left empty.
+ */
+export function collisionShapes(
+  scene: Scene,
+  soup: TriangleSoup,
+): { objects: RoomObject[]; shell: Float32Array } {
+  const objects: RoomObject[] = scene.objects.map((o) => ({
+    name: o.name,
+    dynamic: o.dynamic,
+    density: o.density,
+    ...(o.friction !== undefined ? { friction: o.friction } : {}),
+    ...(o.restitution !== undefined ? { restitution: o.restitution } : {}),
+    position: o.position,
+    rotation: o.rotation,
+    first: 0,
+    count: 0,
+    hulls: [],
+  }));
+
+  for (const o of scene.objects) {
+    if (!o.dynamic) continue;
+    const densities: number[] = [];
+    for (const part of o.parts) {
+      if (part.collider === 'none') continue;
+      if (part.collider === 'sphere') {
+        // The smallest sphere about the part's origin that holds the part.
+        let r = 0;
+        const P = part.mesh.positions;
+        for (let i = 0; i < P.length; i += 3) r = Math.max(r, Math.hypot(P[i], P[i + 1], P[i + 2]));
+        const sphere: { centre: Vec3; radius: number; density?: number } = {
+          centre: part.position,
+          radius: r,
+        };
+        if (part.density !== undefined) sphere.density = part.density;
+        (objects[o.id].spheres ??= []).push(sphere);
+        continue;
+      }
+      const seen = new Set<string>();
+      const pts: number[] = [];
+      const P = (part.collider === 'hull' ? part.mesh : part.collider).positions;
+      for (let i = 0; i < P.length; i += 3) {
+        const local: Vec3 = quatRotate(part.rotation, [P[i], P[i + 1], P[i + 2]]);
+        const p: Vec3 = [
+          local[0] + part.position[0],
+          local[1] + part.position[1],
+          local[2] + part.position[2],
+        ];
+        const id = `${Math.round(p[0] * 2000)},${Math.round(p[1] * 2000)},${Math.round(p[2] * 2000)}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        pts.push(p[0], p[1], p[2]);
+      }
+      objects[o.id].hulls.push(simplifyHull(Float32Array.from(pts)));
+      densities.push(part.density ?? o.density);
+    }
+    if (densities.some((d) => d !== o.density)) objects[o.id].hullDensity = densities;
+  }
+
+  // Everything that does not move, as triangles.
+  let shellCount = 0;
+  for (let t = 0; t < soup.count; t++) if (!scene.objects[soup.object[t]].dynamic) shellCount++;
+  const shell = new Float32Array(shellCount * 9);
+  let k = 0;
+  for (let t = 0; t < soup.count; t++) {
+    if (scene.objects[soup.object[t]].dynamic) continue;
+    shell.set(soup.positions.subarray(t * 9, t * 9 + 9), k * 9);
+    k++;
+  }
+  return { objects, shell };
+}
+
+/**
+ * Lets the scene come to rest under gravity and moves its objects to where they ended up.
+ * A real room is at rest when it is scanned; this makes a modelled one the same, so that
+ * nothing shifts the first time it is touched. Returns the largest distance anything
+ * moved, in metres.
+ */
+export async function settleScene(scene: Scene, seconds = 6): Promise<number> {
+  const { objects, shell } = collisionShapes(scene, flatten(scene));
+  const room: Room = {
+    name: scene.name,
+    surfels: createSurfels(0),
+    objects,
+    emitters: [],
+    shell,
+    meta: {},
+  };
+  const physics = await Physics.create(room);
+  for (let i = 0; i < objects.length; i++) physics.wake(i);
+  for (let t = 0; t < seconds * 60 && (t < 30 || physics.moving); t++) physics.advance(1 / 60);
+  let farthest = 0;
+  for (const o of scene.objects) {
+    if (!physics.movable(o.id)) continue;
+    const p = physics.position(o.id);
+    farthest = Math.max(
+      farthest,
+      Math.hypot(p[0] - o.position[0], p[1] - o.position[1], p[2] - o.position[2]),
+    );
+    o.position = p;
+    o.rotation = physics.rotation(o.id);
+  }
+  physics.dispose();
+  return farthest;
+}
+
 export async function buildRoom(scene: Scene, opts: BuildOptions): Promise<Room> {
+  if (opts.settle !== false) await settleScene(scene);
   const soup = flatten(scene);
   const trace = traceScene(scene, soup);
   const samples = sampleSurfaces(soup, { spacing: opts.spacing, seed: opts.seed });
@@ -278,16 +389,8 @@ export async function buildRoom(scene: Scene, opts: BuildOptions): Promise<Room>
   const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => key[a] - key[b]);
 
   const s = createSurfels(n);
-  const objects: RoomObject[] = scene.objects.map((o) => ({
-    name: o.name,
-    dynamic: o.dynamic,
-    density: o.density,
-    position: o.position,
-    rotation: o.rotation,
-    first: 0,
-    count: 0,
-    hulls: [],
-  }));
+  const collision = collisionShapes(scene, soup);
+  const objects = collision.objects;
   for (let k = 0; k < n; k++) {
     const i = order[k];
     const id = samples.object[i];
@@ -322,41 +425,7 @@ export async function buildRoom(scene: Scene, opts: BuildOptions): Promise<Room>
     }
   }
 
-  // Collision shapes: one convex hull per part, from the part's corner points.
-  for (const o of scene.objects) {
-    if (!o.dynamic) continue;
-    for (const part of o.parts) {
-      const seen = new Set<string>();
-      const pts: number[] = [];
-      const P = part.mesh.positions;
-      for (let i = 0; i < P.length; i += 3) {
-        const local: Vec3 = quatRotate(part.rotation, [P[i], P[i + 1], P[i + 2]]);
-        const p: Vec3 = [
-          local[0] + part.position[0],
-          local[1] + part.position[1],
-          local[2] + part.position[2],
-        ];
-        const id = `${Math.round(p[0] * 2000)},${Math.round(p[1] * 2000)},${Math.round(p[2] * 2000)}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        pts.push(p[0], p[1], p[2]);
-      }
-      objects[o.id].hulls.push(Float32Array.from(pts));
-    }
-  }
-
-  // The static shell as triangles, for collisions with the room itself.
-  let shellCount = 0;
-  for (let t = 0; t < soup.count; t++) if (!scene.objects[soup.object[t]].dynamic) shellCount++;
-  const shell = new Float32Array(shellCount * 9);
-  {
-    let k = 0;
-    for (let t = 0; t < soup.count; t++) {
-      if (scene.objects[soup.object[t]].dynamic) continue;
-      shell.set(soup.positions.subarray(t * 9, t * 9 + 9), k * 9);
-      k++;
-    }
-  }
+  const { shell } = collision;
 
   return {
     name: scene.name,

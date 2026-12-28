@@ -229,9 +229,8 @@ export function study(): Scene {
     o.part(
       box(deep - 0.006, tall - 0.008, thick - 0.006),
       speckle('pages', rgb(0xefe8d6), 0.12, 600, 0.6),
-      {
-        at: [-0.0035, tall / 2, 0],
-      },
+      // The pages lie inside the cover's hull: one collision shape per book is enough.
+      { at: [-0.0035, tall / 2, 0], collider: 'none' },
     );
     return o;
   };
@@ -353,6 +352,7 @@ export function study(): Scene {
       28,
     ),
     blackMetal,
+    { density: 7800 },
   );
   deskLamp.part(
     tube(
@@ -383,7 +383,7 @@ export function study(): Scene {
       3,
     ),
     shadeMetal,
-    { at: headAt, rot: headRot },
+    { at: headAt, rot: headRot, density: 120 },
   );
   deskLamp.part(
     lathe(
@@ -397,7 +397,7 @@ export function study(): Scene {
       3,
     ),
     shadeLining,
-    { at: headAt, rot: headRot },
+    { at: headAt, rot: headRot, collider: 'none' },
   );
   scene.bulb(deskLight, [headAt[0] + 0.008, headAt[1] - 0.006, 0], [0.62, 0.5, 0.36], 0.016);
 
@@ -464,6 +464,7 @@ export function study(): Scene {
       24,
     ),
     solid('coffee', rgb(0x3b2416), 0.6),
+    { collider: 'none' },
   );
 
   // Pencil cup.
@@ -632,7 +633,7 @@ export function study(): Scene {
       3,
     ),
     glow('lamp shade', rgb(0xe9dcc0), shadeGlow, 0.7),
-    { emitter: tableLight },
+    { emitter: tableLight, density: 25 },
   );
   tableLamp.part(
     lathe(
@@ -644,6 +645,7 @@ export function study(): Scene {
       3,
     ),
     fabric('lamp shade lining', rgb(0xf1e9d6), 0.7),
+    { collider: 'none' },
   );
   scene.bulb(tableLight, [0, 0.41, 0], [1.25, 0.95, 0.62], 0.03);
 
@@ -680,6 +682,8 @@ export function study(): Scene {
       32,
     ),
     ceramic('plate', rgb(0xe7e2d5)),
+    // A dish is hollow and its hull is not: collide as the flat middle, so fruit sits in it.
+    { collider: cylinder(0.1, 0.008, 20).translated([0, 0.004, 0]) },
   );
   const fruit = (name: string, color: number, dx: number, dz: number, r: number) => {
     const o = scene.object(name, {
@@ -687,8 +691,11 @@ export function study(): Scene {
       dynamic: true,
       density: 600,
     });
-    o.part(sphere(r, 20), speckle(name, rgb(color), 0.18, 160, 0.6));
-    o.part(cylinder(0.003, 0.012, 6), solid('stalk', rgb(0x4a3a22), 0.5), { at: [0, r, 0] });
+    o.part(sphere(r, 20), speckle(name, rgb(color), 0.18, 160, 0.6), { collider: 'sphere' });
+    o.part(cylinder(0.003, 0.012, 6), solid('stalk', rgb(0x4a3a22), 0.5), {
+      at: [0, r, 0],
+      collider: 'none',
+    });
   };
   fruit('orange', 0xe8891d, -0.035, -0.03, 0.038);
   fruit('apple', 0xa8242b, 0.04, -0.02, 0.036);
@@ -741,8 +748,13 @@ export function study(): Scene {
   }
 
   // A ball: white, with a coloured cap on each of its six sides.
-  const ball = scene.object('ball', { at: [1.35, 0.11, 0.1], dynamic: true, density: 90 });
-  ball.part(sphere(0.11, 32), solid('ball', rgb(0xf2efe6), 0.7));
+  const ball = scene.object('ball', {
+    at: [1.35, 0.11, 0.1],
+    dynamic: true,
+    density: 90,
+    restitution: 0.75,
+  });
+  ball.part(sphere(0.11, 32), solid('ball', rgb(0xf2efe6), 0.7), { collider: 'sphere' });
   const cap: [number, number][] = [];
   for (let k = 0; k <= 6; k++) {
     const fromPole = 0.5 * (1 - k / 6);
@@ -759,7 +771,10 @@ export function study(): Scene {
     Z(Math.PI / 2),
   ];
   for (const [i, turn] of capTurns.entries()) {
-    ball.part(lathe(cap, 20, 10), solid('ball patch', rgb(capColors[i]), 0.7), { rot: turn });
+    ball.part(lathe(cap, 20, 10), solid('ball patch', rgb(capColors[i]), 0.7), {
+      rot: turn,
+      collider: 'none',
+    });
   }
 
   // --- Floor lamp in the front left corner, behind the sofa arm ----------------------------
@@ -781,6 +796,7 @@ export function study(): Scene {
       32,
     ),
     blackMetal,
+    { density: 7800 },
   );
   floorLamp.part(
     tube(
@@ -803,7 +819,7 @@ export function study(): Scene {
       3,
     ),
     glow('lamp shade', rgb(0xe6d9bd), [4.4, 3.1, 1.75], 0.8),
-    { emitter: floorLight },
+    { emitter: floorLight, density: 20 },
   );
   floorLamp.part(
     lathe(
@@ -815,6 +831,7 @@ export function study(): Scene {
       3,
     ),
     fabric('lamp shade lining', rgb(0xf1e9d6), 0.8),
+    { collider: 'none' },
   );
   scene.bulb(floorLight, [0, 1.5, 0], [1.9, 1.5, 1.0], 0.035);
 
