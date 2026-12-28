@@ -53,7 +53,7 @@ Movement takes time: after `moveHand`, wait (`await new Promise((r) => setTimeou
 - `src/scan` room data model (`room.ts`), `.rwk` file format (`file.ts`), packing (`encode.ts`)
 - `src/render` WebGL2 renderer (`renderer.ts`), all GLSL (`shaders.ts`)
 - `src/light` patches (`patches.ts`), form factors (`transport.ts`), worker pool (`light-transport.ts`)
-- `src/trace` BVHs (`bvh.ts`), path tracer (`irradiance.ts`), multi-threaded bake (`bake.ts`)
+- `src/trace` BVHs (`bvh.ts`), reference light simulation (`irradiance.ts`), its multi-threaded passes (`bake.ts`)
 - `src/scene` test-room construction: meshes, materials, sampling, `rooms/study.ts`
 - `src/physics` rigid bodies, ray picking, holding (`physics.ts`, on Jolt Physics)
 - `src/runtime` `LiveRoom` (renderer + physics + light + camera in one object), pointer `Controls`, the orbit camera

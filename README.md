@@ -22,7 +22,7 @@ Roomwake turns a scan into a room that behaves like one:
 - **Bounced light is live too.** The glow a lamp throws on the ceiling, the colour a rug reflects onto a wall: Roomwake works out once how light travels between all parts of the room, then re-solves the bounces on the GPU every frame.
 - **Everything can be picked up.** All 136 things in the test room, from the sofa to the pencils, have weight and a shape. Drag one to carry it, let go while moving to throw it. Carry a lamp and its light, its shadows and its glow on the ceiling go with it.
 - **A switch between the scan and the woken room**: the colours as captured, or the same room lit live.
-- **A test room with known answers.** `npm run room` models a furnished study, lets it settle under gravity, covers it in surfels and lights it with a path tracer. It stands in for a scan, with the advantage that the true surface colours, objects and lamps are known, so every step can be checked against them.
+- **A test room with known answers.** `npm run room` models a furnished study, lets it settle under gravity, covers it in surfels and simulates the light in it with ray tracing, following every bounce until it is absorbed. It stands in for a scan, with the advantage that the true surface colours, objects and lamps are known, so every step can be checked against them.
 
 ## What does not work yet
 
@@ -30,7 +30,7 @@ Roomwake turns a scan into a room that behaves like one:
 - **Real scans.** No importer yet. A real scan also has holes where the camera never looked (under the sofa, behind the bookcase), which the test room does not.
 - **Headsets**, and the **programming interface**: there is a page global for scripts (see [AGENTS.md](AGENTS.md)) but no stable API, command-line tool or MCP server yet.
 
-Known limits of what is there: bounced light takes a moment to catch up with a thing that is moving; surfaces are matte only (no mirrors, no gloss); the bounced light needs about 60 MB of GPU memory and has not been tried on phones yet.
+Known limits of what is there: the live bounced light is weaker than the reference light of the test room, by about a sixth, so the room darkens a little when switched from scan to woken; bounced light takes a moment to catch up with a thing that is moving; surfaces are matte only (no mirrors, no gloss); the bounced light needs about 60 MB of GPU memory and has not been tried on phones yet.
 
 ## Try it
 
@@ -40,7 +40,7 @@ You need [Node.js](https://nodejs.org) 22.18 or newer and a browser with WebGL2.
 git clone https://github.com/jasonbhalla/roomwake.git
 cd roomwake
 npm install
-npm run room   # builds the test room: about 15 seconds, or `npm run room -- --quality good` for a finer one
+npm run room   # builds the test room: about half a minute, or `npm run room -- --quality good` for a finer one
 npm run dev    # then open http://localhost:4100/
 ```
 
@@ -75,7 +75,7 @@ Contributions are welcome from the start: code, ideas, test scans, bug reports, 
 
 ## Built on
 
-The renderer, the light transport, the path tracer and the room format are written for this project. The rigid-body simulation is [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jorrit Rouwe, through its [WebAssembly build](https://github.com/jrouwe/JoltPhysics.js). [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) has the licences of what is bundled.
+The renderer, the light transport, the reference light simulation and the room format are written for this project. The rigid-body simulation is [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jorrit Rouwe, through its [WebAssembly build](https://github.com/jrouwe/JoltPhysics.js). [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) has the licences of what is bundled.
 
 ## License
 

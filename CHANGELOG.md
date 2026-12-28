@@ -4,6 +4,11 @@ Notable changes to Roomwake. The format follows [Keep a Changelog](https://keepa
 
 ## Unreleased
 
+### Changed
+
+- The test room's light is now a converged solution: bounces are followed until the light is absorbed (they were cut off after four to six), glowing surfaces are summed exactly piece by piece, and bounced light is averaged only within one surface and only as far as it stays even. Rooms come out brighter, and thin things lying on others (the rug) are no longer darkened by the hidden surface under them. Two new tests hold the simulation to exact answers: a glowing box, and a closed room that must absorb exactly what its bulb gives off.
+- Patch areas for the live bounced light are measured from how densely the surfels lie, with a correction at the rims of surfaces, not assumed from their radius.
+
 ### Added
 
 - A WebGL2 surface-splatting renderer for rooms made of surfels.
@@ -11,7 +16,7 @@ Notable changes to Roomwake. The format follows [Keep a Changelog](https://keepa
 - Live bounced light: patches, form factors computed in web workers, and a radiosity solve on the GPU each frame.
 - A blend between the scan as captured and the room lit live.
 - The `.rwk` room file format.
-- A test room ("study") built procedurally and lit by a path tracer, with `npm run room`.
+- A test room ("study") built procedurally and lit by a ray-traced light simulation, with `npm run room`.
 - Physics for every object of a room (Jolt Physics): compound shapes of convex hulls and spheres, a density per part, bodies asleep until touched.
 - Hands: pick with a ray, carry, lift, turn, throw; lamps switch with a click. Mouse and touch.
 - `LiveRoom`, which ties renderer, physics, light transport and camera together, and `Controls` for pointer input.

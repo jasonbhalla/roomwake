@@ -10,7 +10,7 @@ You need [Node.js](https://nodejs.org) 22.18 or newer. Nothing else: no build to
 git clone https://github.com/jasonbhalla/roomwake.git
 cd roomwake
 npm install
-npm run room   # builds the test room into demo/public/rooms/ (about 15 seconds)
+npm run room   # builds the test room into demo/public/rooms/ (about half a minute)
 npm run dev    # serves the demo at http://localhost:4100/
 ```
 
@@ -23,20 +23,20 @@ npm run format  # fixes formatting and import order
 
 ## Where things are
 
-| Folder        | What is in it                                                              |
-| ------------- | -------------------------------------------------------------------------- |
-| `src/math`    | Vectors, quaternions, matrices, random numbers                             |
-| `src/scan`    | The room data model and the `.rwk` file format                             |
-| `src/render`  | The WebGL2 renderer: splatting, shadows, the radiosity passes              |
-| `src/light`   | Patches and form factors: how light travels between parts of the room      |
-| `src/trace`   | Ray tracing on the CPU: BVHs and the path tracer that lights the test room |
-| `src/scene`   | Building test rooms: meshes, materials, surfel sampling                    |
-| `src/physics` | Rigid bodies, picking and holding, on Jolt Physics                         |
-| `src/runtime` | `LiveRoom` (everything running together), mouse and touch, the camera      |
-| `demo`        | The demo page                                                              |
-| `scripts`     | Command-line scripts: build a room, take a screenshot                      |
-| `test`        | Tests                                                                      |
-| `docs`        | How it works                                                               |
+| Folder        | What is in it                                                                   |
+| ------------- | ------------------------------------------------------------------------------- |
+| `src/math`    | Vectors, quaternions, matrices, random numbers                                  |
+| `src/scan`    | The room data model and the `.rwk` file format                                  |
+| `src/render`  | The WebGL2 renderer: splatting, shadows, the radiosity passes                   |
+| `src/light`   | Patches and form factors: how light travels between parts of the room           |
+| `src/trace`   | Ray tracing on the CPU: BVHs and the light simulation that lights the test room |
+| `src/scene`   | Building test rooms: meshes, materials, surfel sampling                         |
+| `src/physics` | Rigid bodies, picking and holding, on Jolt Physics                              |
+| `src/runtime` | `LiveRoom` (everything running together), mouse and touch, the camera           |
+| `demo`        | The demo page                                                                   |
+| `scripts`     | Command-line scripts: build a room, take a screenshot                           |
+| `test`        | Tests                                                                           |
+| `docs`        | How it works                                                                    |
 
 [docs/how-it-works.md](docs/how-it-works.md) is the place to start reading.
 

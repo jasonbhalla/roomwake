@@ -186,7 +186,7 @@ export function sampleSurfaces(soup: TriangleSoup, opts: SampleOptions): Surface
   };
 }
 
-/** Average albedo and emission of each triangle, for light bounces in the path tracer. */
+/** Average albedo and emission of each triangle, for the light simulation. */
 export function triangleMaterials(soup: TriangleSoup): {
   albedo: Float32Array;
   emission: Float32Array;

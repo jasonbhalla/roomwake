@@ -1,8 +1,7 @@
 /**
  * Builds a room from a synthetic scene (Node only).
  *
- * The surfels' captured colour is produced the honest way, by simulating the light with the
- * path tracer. Everything else in the room made here is ground truth taken from the scene
+ * The surfels' captured colour is produced the honest way, by simulating the light. Everything else in the room made here is ground truth taken from the scene
  * description: albedo, object membership, emitters, collision shapes. It is the reference
  * that rooms recovered from scans are compared with.
  */
@@ -42,21 +41,21 @@ export const QUALITY: Record<
   draft: {
     spacing: 0.02,
     smooth: 4,
-    bake: { bulbSamples: 12, areaSamples: 32, paths: 32, maxDepth: 4 },
+    bake: { bulbSamples: 12, paths: 12, rays: 48 },
   },
   good: {
     spacing: 0.01,
     smooth: 5,
-    bake: { bulbSamples: 32, areaSamples: 64, paths: 96, maxDepth: 5 },
+    bake: { bulbSamples: 24, paths: 16, rays: 96 },
   },
   final: {
     spacing: 0.007,
     smooth: 5,
-    bake: { bulbSamples: 64, areaSamples: 128, paths: 256, maxDepth: 6 },
+    bake: { bulbSamples: 48, paths: 24, rays: 192 },
   },
 };
 
-/** The scene as plain arrays for the path tracer. */
+/** The scene as plain arrays for the light simulation. */
 export function traceScene(scene: Scene, soup: TriangleSoup): TraceScene {
   const mats = triangleMaterials(soup);
   const bulbs: number[] = [];
@@ -80,14 +79,12 @@ export function traceScene(scene: Scene, soup: TriangleSoup): TraceScene {
     normals: soup.normals,
     albedo: mats.albedo,
     emission: mats.emission,
-    ...buildLights(soup.positions, mats.emission, soup.count),
+    ...buildLights(soup.positions, soup.normals, mats.emission, soup.count),
     bulbs: Float32Array.from(bulbs),
   };
 
   // Promote small surfaces that a bulb lights very strongly (the lining of a lampshade):
-  // they are sampled as lights with the radiance they reflect.
-  const tracer = new Tracer(base, 99);
-  const radiance = new Float32Array(soup.count * 3);
+  // from here on they are lights, with the radiance they reflect.
   const P = soup.positions;
   const N = soup.normals;
   const taps: [number, number][] = [
@@ -99,13 +96,12 @@ export function traceScene(scene: Scene, soup: TriangleSoup): TraceScene {
     [0.1, 0.45],
     [0.45, 0.45],
   ];
-  let any = false;
-  for (let t = 0; t < soup.count; t++) {
-    if (triangleArea(P, t) > PROMOTE_MAX_AREA) continue;
+  /** Calls `f` with the place and normal of each tap on triangle t. */
+  const eachTap = (
+    t: number,
+    f: (x: number, y: number, z: number, nx: number, ny: number, nz: number) => void,
+  ) => {
     const i = t * 9;
-    let r = 0;
-    let g = 0;
-    let b = 0;
     for (const [u, v] of taps) {
       const w = 1 - u - v;
       let nx = N[i] * w + N[i + 3] * u + N[i + 6] * v;
@@ -115,118 +111,101 @@ export function traceScene(scene: Scene, soup: TriangleSoup): TraceScene {
       nx /= nl;
       ny /= nl;
       nz /= nl;
-      tracer.direct(
+      f(
         P[i] * w + P[i + 3] * u + P[i + 6] * v,
         P[i + 1] * w + P[i + 4] * u + P[i + 7] * v,
         P[i + 2] * w + P[i + 5] * u + P[i + 8] * v,
         nx,
         ny,
         nz,
-        8,
-        4,
       );
-      r += tracer.dr;
-      g += tracer.dg;
-      b += tracer.db;
     }
-    r /= taps.length;
-    g /= taps.length;
-    b /= taps.length;
+  };
+  // Only a bulb can light a surface that strongly, so look at the bulbs alone first.
+  const none = new Float32Array(0);
+  const bulbsOnly = new Tracer(
+    { ...base, lightPos: none, lightNormal: none, lightArea: none, lightRadiance: none },
+    99,
+  );
+  const tracer = new Tracer(base, 99);
+  const chosen: number[] = [];
+  const direct: number[] = [];
+  for (let t = 0; t < soup.count; t++) {
+    if (triangleArea(P, t) > PROMOTE_MAX_AREA) continue;
+    if (mats.emission[t * 3] + mats.emission[t * 3 + 1] + mats.emission[t * 3 + 2] > 0) continue;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    eachTap(t, (x, y, z, nx, ny, nz) => {
+      bulbsOnly.direct(x, y, z, nx, ny, nz, 8);
+      r += bulbsOnly.dr / taps.length;
+      g += bulbsOnly.dg / taps.length;
+      b += bulbsOnly.db / taps.length;
+    });
     if (r + g + b < PROMOTE_MIN_IRRADIANCE) continue;
-    radiance[t * 3] = (mats.albedo[t * 3] * r) / Math.PI;
-    radiance[t * 3 + 1] = (mats.albedo[t * 3 + 1] * g) / Math.PI;
-    radiance[t * 3 + 2] = (mats.albedo[t * 3 + 2] * b) / Math.PI;
-    any = true;
+    // Its direct light in full: the bulbs again, with more rays, and the glowing surfaces.
+    r = g = b = 0;
+    eachTap(t, (x, y, z, nx, ny, nz) => {
+      tracer.direct(x, y, z, nx, ny, nz, 32);
+      r += tracer.dr / taps.length;
+      g += tracer.dg / taps.length;
+      b += tracer.db / taps.length;
+    });
+    chosen.push(t);
+    direct.push(r, g, b);
   }
-  return any
-    ? { ...base, ...buildLights(soup.positions, mats.emission, soup.count, radiance) }
-    : base;
+  const m = chosen.length;
+  if (m === 0) return base;
+
+  // The promoted surfaces also light each other (a lampshade is lit by its own lining,
+  // many times over). Solve that small system exactly: the irradiance e of each is its
+  // direct light plus what the others send, e = d + F ρ e.
+  const radiance = new Float32Array(soup.count * 3);
+  for (const t of chosen) radiance[t * 3] = radiance[t * 3 + 1] = radiance[t * 3 + 2] = 1;
+  const unit: TraceScene = {
+    ...base,
+    ...buildLights(soup.positions, soup.normals, mats.emission, soup.count, radiance),
+  };
+  if (unit.lightArea.length - unit.emissiveLights !== m)
+    throw new Error('internal: promoted triangles must each be one light');
+  const factors = new Tracer(unit, 98);
+  const F = new Float32Array(m * m);
+  for (let j = 0; j < m; j++) {
+    eachTap(chosen[j], (x, y, z, nx, ny, nz) => {
+      for (let k = 0; k < m; k++) {
+        if (k === j) continue;
+        F[j * m + k] +=
+          factors.lightFactor(unit.emissiveLights + k, x, y, z, nx, ny, nz) / taps.length;
+      }
+    });
+  }
+  const e = Float64Array.from(direct);
+  const sent = new Float64Array(m * 3);
+  for (let round = 0; round < 60; round++) {
+    for (let k = 0; k < m; k++)
+      for (let c = 0; c < 3; c++)
+        sent[k * 3 + c] = (mats.albedo[chosen[k] * 3 + c] * e[k * 3 + c]) / Math.PI;
+    for (let j = 0; j < m; j++) {
+      for (let c = 0; c < 3; c++) {
+        let sum = direct[j * 3 + c];
+        for (let k = 0; k < m; k++) sum += F[j * m + k] * sent[k * 3 + c];
+        e[j * 3 + c] = sum;
+      }
+    }
+  }
+  for (let k = 0; k < m; k++)
+    for (let c = 0; c < 3; c++)
+      radiance[chosen[k] * 3 + c] = (mats.albedo[chosen[k] * 3 + c] * e[k * 3 + c]) / Math.PI;
+  return {
+    ...base,
+    ...buildLights(soup.positions, soup.normals, mats.emission, soup.count, radiance),
+  };
 }
 
 /** Only triangles smaller than this (m²) are promoted to lights. */
 const PROMOTE_MAX_AREA = 0.006;
 /** ... and only when the bulbs give them more irradiance than this (sum of rgb). */
 const PROMOTE_MIN_IRRADIANCE = 24;
-
-/**
- * Smooths a per-point quantity over neighbouring points of the same object that face the
- * same way. Bounced light varies slowly across a surface, so averaging it over a few
- * centimetres removes Monte Carlo noise without blurring anything visible.
- */
-export function smoothOverSurface(
-  position: Float32Array,
-  normal: Float32Array,
-  object: Uint16Array,
-  values: Float32Array,
-  radius: (i: number) => number,
-  maxRadius: number,
-): Float32Array {
-  const n = object.length;
-  const cell = maxRadius;
-  const inv = 1 / cell;
-  const bits = Math.max(10, Math.min(22, Math.ceil(Math.log2(n)) + 1));
-  const mask = (1 << bits) - 1;
-  const head = new Int32Array(1 << bits).fill(-1);
-  const next = new Int32Array(n);
-  const bucket = (ix: number, iy: number, iz: number) =>
-    (Math.imul(ix, 73856093) ^ Math.imul(iy, 19349663) ^ Math.imul(iz, 83492791)) & mask;
-  for (let i = 0; i < n; i++) {
-    const b = bucket(
-      Math.floor(position[i * 3] * inv),
-      Math.floor(position[i * 3 + 1] * inv),
-      Math.floor(position[i * 3 + 2] * inv),
-    );
-    next[i] = head[b];
-    head[b] = i;
-  }
-  const out = new Float32Array(values.length);
-  for (let i = 0; i < n; i++) {
-    const x = position[i * 3];
-    const y = position[i * 3 + 1];
-    const z = position[i * 3 + 2];
-    const nx = normal[i * 3];
-    const ny = normal[i * 3 + 1];
-    const nz = normal[i * 3 + 2];
-    const h = Math.min(maxRadius, radius(i));
-    const h2 = h * h;
-    const ix = Math.floor(x * inv);
-    const iy = Math.floor(y * inv);
-    const iz = Math.floor(z * inv);
-    let r = 0;
-    let g = 0;
-    let b = 0;
-    let wsum = 0;
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dz = -1; dz <= 1; dz++) {
-          for (let j = head[bucket(ix + dx, iy + dy, iz + dz)]; j >= 0; j = next[j]) {
-            if (object[j] !== object[i]) continue;
-            const ex = position[j * 3] - x;
-            const ey = position[j * 3 + 1] - y;
-            const ez = position[j * 3 + 2] - z;
-            const d2 = ex * ex + ey * ey + ez * ez;
-            if (d2 > h2) continue;
-            const cos = normal[j * 3] * nx + normal[j * 3 + 1] * ny + normal[j * 3 + 2] * nz;
-            if (cos < 0.9) continue;
-            // Stay on the surface: skip points off the tangent plane (another shelf, the
-            // other side of a thin board).
-            const off = ex * nx + ey * ny + ez * nz;
-            if (off * off > 0.04 * h2) continue;
-            const w = Math.exp((-3 * d2) / h2);
-            r += values[j * 3] * w;
-            g += values[j * 3 + 1] * w;
-            b += values[j * 3 + 2] * w;
-            wsum += w;
-          }
-        }
-      }
-    }
-    out[i * 3] = r / wsum;
-    out[i * 3 + 1] = g / wsum;
-    out[i * 3 + 2] = b / wsum;
-  }
-  return out;
-}
 
 /**
  * The objects of a scene with their collision shapes (one convex hull or sphere per part),
@@ -342,21 +321,29 @@ export async function buildRoom(scene: Scene, opts: BuildOptions): Promise<Room>
   const samples = sampleSurfaces(soup, { spacing: opts.spacing, seed: opts.seed });
   const n = samples.count;
 
-  const light = await bakeIrradiance(trace, samples.position, samples.normal, n, opts.bake, {
-    threads: opts.threads,
-    seed: opts.seed,
-    onProgress: (done, total) => opts.onProgress?.('bake', done, total),
-  });
-
-  // Bounced light is smooth: average it over a few surfel spacings to remove noise.
-  const indirect = smoothOverSurface(
-    samples.position,
-    samples.normal,
-    samples.object,
-    light.indirect,
-    (i) => samples.radius[i] * opts.smooth,
-    opts.spacing * 2.6 * opts.smooth,
+  let widest = 1;
+  for (const { part } of soup.parts) widest = Math.max(widest, part.material.spacing ?? 1);
+  const light = await bakeIrradiance(
+    trace,
+    soup.part,
+    {
+      count: n,
+      position: samples.position,
+      normal: samples.normal,
+      albedo: samples.albedo,
+      triangle: samples.triangle,
+      spacing: opts.spacing * widest,
+      // Bounced light is smooth: averaging it over a few surfel radii removes noise.
+      smooth: (i) => samples.radius[i] * opts.smooth,
+    },
+    opts.bake,
+    {
+      threads: opts.threads,
+      seed: opts.seed,
+      onProgress: opts.onProgress,
+    },
   );
+  const indirect = light.indirect;
 
   // Order surfels by object, and along a space-filling curve within each object, so that
   // every object is one contiguous run and nearby surfels sit together.
@@ -435,7 +422,7 @@ export async function buildRoom(scene: Scene, opts: BuildOptions): Promise<Room>
     shell,
     meta: {
       source: 'synthetic',
-      note: 'Captured colour is path traced; albedo, objects, emitters and collision shapes are ground truth from the scene description.',
+      note: 'Captured colour is simulated light; albedo, objects, emitters and collision shapes are ground truth from the scene description.',
       spacing: opts.spacing,
       bake: opts.bake,
       smooth: opts.smooth,
