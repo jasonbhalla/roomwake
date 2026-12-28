@@ -130,7 +130,7 @@ One way the test room is kinder than a scan: it has surfels everywhere, also und
 
 ## Waking a scan
 
-A scan holds where the surfaces are and what colour each had when it was captured. Waking it means recovering what a room is made of: the surface colours without the light, the lamps, and the separate things. Two stages are built ([`src/wake`](../src/wake), `npm run wake`): the light, and finding the things. The first stage is the light. Its input is a room stripped down to what a scan holds (`toScan`): surfel positions, normals, sizes and captured colours, in one piece.
+A scan holds where the surfaces are and what colour each had when it was captured. Waking it means recovering what a room is made of: the surface colours without the light, the lamps, and the separate things. Two stages are built ([`src/wake`](../src/wake), `npm run wake`): the light, and the things, which are found, given shapes and tested at rest. The first stage is the light. Its input is a room stripped down to what a scan holds (`toScan`): surfel positions, normals, sizes and captured colours, in one piece.
 
 ### The light at capture
 
@@ -223,23 +223,72 @@ On the draft test room this takes about 30 seconds on one core, most of it the l
 |                                    | Came out whole |
 | ---------------------------------- | -------------- |
 | Furniture, lamps and single things | 19 of 22       |
-| Books                              | 48 of 90       |
+| Books                              | 47 of 90       |
 | Blocks of the tower                | 0 of 24        |
-| All movable objects                | 67 of 136      |
+| All movable objects                | 66 of 136      |
 
-Whole are the sofa, the desk, both tables, the floor lamp and the desk lamp, the laptop, mug, pencil cup, vase, globe, plate, the three fruits, the magazine, the ball and both pillows. Of the surface that does not move, 82% comes out as the room; the rest is the bookcase, the rug and the window, which come out as things of their own. With the surfels no camera saw counted too, 53 of the 136 are whole.
+Whole are the sofa, the desk, both tables, the floor lamp and the desk lamp, the laptop, mug, pencil cup, vase, globe, plate, the three fruits, the magazine, the ball and both pillows. Of the surface that does not move, 82% comes out as the room; the rest is the bookcase, the rug and the window, which come out as things of their own. With the surfels no camera saw counted too, 60 of the 136 are whole.
 
 What this does not do:
 
 - **Things of one colour that lie flush are one thing.** The tower of blocks comes out as a single thing: the rounded edges between the blocks are 3 mm, the surfels on their faces 14 mm apart, and the colours of the few surfels on those edges run into each other. Books of one colour or one height standing side by side come out as one book.
-- **The chair comes out in three pieces**, the table lamp in two (its stem stands on its base the way a vase stands on a table) and the plant in three.
-- **A window set into a wall comes out as a thing**: seen from the room it sits in its opening as a book sits on a shelf.
-- **The surfels no camera saw are attached by a simpler rule** than the rest, and some end up with the wrong thing: the underside of a magazine goes to the table it lies on.
+- **The chair comes out in three pieces**, the table lamp in two (its stem stands on its base the way a vase stands on a table) and the plant in three. The test at rest, below, puts the plant together again.
+- **A window set into a wall comes out as a thing**: seen from the room it sits in its opening as a book sits on a shelf. The test at rest gives it back to the room.
+- **The surfels no camera saw are attached by simpler rules** than the rest: along the surface they continue, then around an outward edge, then to what lies behind them. Some end up with the wrong thing, which is why fewer objects are whole when they are counted.
 - **Ideal scan**, as above: exact positions and normals. Noise has not been tried.
+
+### Shapes to collide with
+
+A physics engine wants solids, and wants them convex. A thing found in a scan is a set of surfels: its surface, as far as a camera saw it. [`assemble`](../src/wake/assemble.ts) builds the room that holds the things: each gets its surfels in one run, a frame of its own, a shape, a weight, and the lamps that are part of it.
+
+**Convex pieces from surfels** ([`pieces.ts`](../src/wake/pieces.ts)). The smallest convex solid around a thing (its convex hull) is right for a book and wrong for a sofa, whose hull fills the place where one sits. The surfels say where a hull is wrong. In front of a surfel there is air: that is how the camera saw it. So a surfel that lies deep inside the hull with air in front of it is the floor of a hollow that the hull has filled.
+
+1. Start from the parts of the thing, which end at inward edges and are mostly convex already.
+2. For every surfel of a piece, measure how deep the hull fills the air in front of it. Where that is more than 3 cm, cut the piece along the plane of the deepest surfel (the seat of the sofa) and take what is still connected on either side as new pieces. The largest piece is cut first.
+3. A piece can be all skin: the outside of a bookcase is a top, two sides and a back that look outward, and none of its surfels knows that the hull around them is full of books. Surfels of other things do: one that lies inside the hull with air in front of it shows that the hull is wrong there. Such a piece is taken apart into its faces, and a face that is still wrong is halved until it is not.
+4. Put pieces back together wherever the hull around both fills no hollow.
+
+The hull is never built as a mesh. A convex solid is known by how far it reaches in every direction (its support function); here that is taken in 96 directions spread over the sphere and along the piece's own faces. The points that reach furthest are the corners given to the physics engine, with the points where a surfel's disk meets the rim of its surface among them, since the centres of the outermost surfels lie inside the rim. A piece that is a ball (found by a least-squares fit) becomes a sphere, so that it rolls. A piece seen from one side only, such as the top of a rug, is given 8 mm of thickness away from the side it was seen from.
+
+Cutting shapes at their hollows until the pieces are nearly convex is approximate convex decomposition (Lien and Amato, [2007](https://doi.org/10.1016/j.comgeo.2006.01.002); Mamou and Ghorbel, [HACD, 2009](https://doi.org/10.1109/ICIP.2009.5414068); Wei et al., [CoACD, 2022](https://doi.org/10.1145/3528223.3530103)). Those methods work on closed meshes. This one works on what a scan has: oriented points, with the hidden sides missing, and other things' surfels as witnesses.
+
+**The room itself** is mostly flat: floor, walls, ceiling, sills. Each flat stretch is laid out on a 5 cm grid in its own plane and covered with as few rectangles as a greedy sweep finds, with their edges pulled in to where the surface ends. Holes in a floor that are closed all round are covered too: what stood there hid the floor from the camera and still needs something under it. What is not flat gets convex pieces that stay where they are. Not every surfel of the room bounds the room: the back of a cupboard that stands against a wall lies on the wall and looks out of the room, with nothing beyond. Such surfels are left out.
+
+**Weights** are a guess from thickness alone: a piece thinner than 6 cm is taken to be solid (600 kg/m³, a board or a book), one thicker than 20 cm mostly air (120 kg/m³, the body of a sofa). On the test room the sofa comes out at about 100 kg, the bookcase at 55 kg and the desk at just under 40 kg.
+
+**Solids at rest do not overlap** ([`apart.ts`](../src/wake/apart.ts)). Each piece is a little wrong: a surfel given to the wrong thing, a rim a few millimetres too far out, a hollow filled. Two pieces that overlap by a few millimetres look harmless, but a physics engine pushes them apart the moment they are woken, and a shelf of books bursts. Two convex solids overlap exactly if there is no direction along which one ends before the other begins. Among straight up and the faces of both, the direction along which they overlap least is where they are taken apart: each is cut back to the plane halfway through the overlap, exactly (the corners beyond the plane are replaced by the points where the plane crosses the lines to them). A ball keeps its shape, and so does the room. Cutting only makes solids smaller, so one pass over all pairs is enough. On the draft test room about 500 pairs of pieces overlap before this step, the deepest by 16 cm.
+
+### What was at rest stays at rest
+
+A scan shows a room at one moment, and at that moment nothing in it was falling. That can be tested ([`rest.ts`](../src/wake/rest.ts)): every thing is let go in turn in the physics engine, with everything else held where it is, and watched for two seconds. A thing that ends up more than 5 cm away, turned more than 20 degrees or still moving was never a thing by itself. Settling is staying: a book that tips a few degrees until it leans on the next one has stayed.
+
+- **A heavy foot first.** A thing that tips over may only be top-heavy because its weight was guessed. So it is tried again with its weight in the pieces it stands on (iron below, a hollow shell above). The desk lamp of the test room stands that way.
+- **Fastened otherwise**, to the thing it shares the most neighbouring surfels with, or to the room if it touches nothing. In the test room the window goes back to the room, and the three parts of the plant become one plant.
+- **Carrying.** A thing may stand by itself and still not carry what stands on it: the top of the side table, found apart from its foot, balances on the foot until the lamp on it is let go as well. So each thing is also let go together with everything that rests on it (touches it with its underside), and if anything falls, the carrier is fastened to what is under it, or to its load if the load is much the larger (then it was the load's foot).
+
+This is repeated until nothing fails, which takes a few rounds. On the draft test room, in the run these numbers are from: of the 106 things found, 15 do not stay and are fastened to a neighbour (some of them to each other) and 3 get a heavy foot, which leaves 92 things. Finding the things, their shapes and the test at rest take about 70 seconds together.
+
+`npm run wake` then lets go of all of them at once for three seconds, a test the true shapes of the test room pass with nothing moving at all. In the woken room nothing falls over and nothing is thrown, where before the pieces were taken apart the same test threw the books across the room. But only 36 of the 92 things stay within 2 cm and 5 degrees:
+
+- **The bookcase creeps.** It is found as a thing that can be moved, and it stands on its pieces unevenly: one of them ends 4 mm above the floor. Let go, it leans by 0.7 degrees and creeps 5 cm while the books on its shelves settle, and takes them along. Those books are most of the things that do not stay.
+- **With the bookcase held still, 12 things move more than 2 cm.** The two pillows sink 7 and 9 cm into the sofa, an orange rolls 20 cm, and the rest shift by 2 to 6 cm.
+
+Open the result (`?room=./rooms/study-woken.rwk`): the floor lamp, found as a thing with a bulb inside it from the captured colours alone, can be picked up and carried, and its light goes with it.
+
+What this does not do:
+
+- **It errs on the side of a room that holds together.** A thing whose shape came out badly is fastened although it is a thing of its own, and can then no longer be picked up by itself: in the test room the pencil cup is fastened to the desk and the globe to the bookcase.
+- **It does not mend what it cannot test.** The chair stays in three parts, each of which stands by itself, and the base of the table lamp stays apart from its stem.
+- **Things shift when they are first disturbed**, as measured above. Shapes that are a few millimetres out leave a thing standing unevenly or with a gap under it, and it settles the first time something touches it. Closing those gaps, so that the room is at rest on the shapes found, is the next step.
+- **Where a thing stood, nothing was seen.** Pick up the lamp and the floor under its foot is dark: no camera saw it, and its colour is a guess. In a real scan there is a hole. Filling such places is not built.
+- **Many pieces.** 486 convex pieces for the 106 things found, more than fifty each for the sofa and the bookcase, where a person modelling them would use ten.
+- **Weights are guesses**, and so is everything about what a thing is made of.
+- **Ideal scan**, as above.
 
 ### Still to build
 
-- **Rooms from the things.** Collision shapes for the things found, filling the sides the camera never saw, and writing them into the woken room. Until then a woken room is one piece: its lamps switch and dim, and nothing can be carried.
-- **Real scans.**
+- **A room at rest on the shapes found**: no gaps under things, so that nothing shifts when it is first touched.
+- **The sides no camera saw.** Surfaces for the places that come into view when a thing is moved: the floor under it, its own underside, the wall behind it.
+- **Real scans**, with their noise and holes.
 
 The test room gives the true answer for each of these, so each can be measured as it is built.

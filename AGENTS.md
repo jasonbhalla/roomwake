@@ -61,7 +61,7 @@ Movement takes time: after `moveHand`, wait (`await new Promise((r) => setTimeou
 - `src/light` patches (`patches.ts`), form factors (`transport.ts`), worker pool (`light-transport.ts`), surfel areas (`area.ts`), where surfaces end (`rims.ts`), covered surfaces (`cover.ts`), matching the live light to the capture (`calibrate.ts`), the same light redone on the CPU (`reference.ts`)
 - `src/trace` BVHs (`bvh.ts`), reference light simulation (`irradiance.ts`), its multi-threaded passes (`bake.ts`)
 - `src/scene` test-room construction: meshes, materials, sampling, `rooms/study.ts`
-- `src/wake` from a scan to a room: the light at capture (`gather.ts`), hidden lamps (`lamps.ts`), the pipeline (`wake.ts`); the things in a scan (`segment.ts`, which runs `near.ts`, `hidden.ts`, `parts.ts`, `objects.ts`); scoring against the truth (`measure.ts`)
+- `src/wake` from a scan to a room: the light at capture (`gather.ts`), hidden lamps (`lamps.ts`), the pipeline (`wake.ts`); the things in a scan (`segment.ts`, which runs `near.ts`, `hidden.ts`, `parts.ts`, `objects.ts`); the room built from them (`things.ts`, which runs `segment.ts`, then `assemble.ts` with `pieces.ts` and `apart.ts`, then `rest.ts` with `fasten.ts`); scoring against the truth (`measure.ts`)
 - `src/node` helpers that need Node (worker threads)
 - `src/physics` rigid bodies, ray picking, holding (`physics.ts`, on Jolt Physics)
 - `src/runtime` `LiveRoom` (renderer + physics + light + camera in one object), pointer `Controls`, the orbit camera

@@ -55,6 +55,25 @@ export class Boxes {
     return this;
   }
 
+  /** A ball, as evenly spread surfels. */
+  ball(centre: Vec3, radius: number, colour: Vec3, owner: number, spacing: number): this {
+    const count = Math.max(12, Math.round((4 * Math.PI * radius * radius) / (spacing * spacing)));
+    for (let k = 0; k < count; k++) {
+      const y = 1 - (2 * (k + 0.5)) / count;
+      const r = Math.sqrt(1 - y * y);
+      const a = k * 2.399963229728653;
+      const n: Vec3 = [r * Math.cos(a), y, r * Math.sin(a)];
+      for (let c = 0; c < 3; c++) {
+        this.points.push(centre[c] + n[c] * radius);
+        this.normals.push(n[c]);
+        this.colours.push(colour[c]);
+      }
+      this.radii.push(1.3 * spacing);
+      this.owners.push(owner);
+    }
+    return this;
+  }
+
   surfels(): Surfels {
     const s = createSurfels(this.radii.length);
     s.position.set(this.points);

@@ -1,8 +1,11 @@
 /**
  * Wakes a scan: takes the light of the capture out of the colours, finds the lamps and the
- * surfaces that glow, and writes a room that can be lit anew.
+ * surfaces that glow, finds the things in the room and gives them shapes, and writes a
+ * room that can be lit anew and whose things can be picked up.
  *
  *   node scripts/wake.ts [--in room.rwk] [--out woken.rwk] [--threads n] [--things no]
+ *
+ * `--things no` stops after the light and writes the room in one piece.
  *
  * The input is read as a scan: only where its surfels are and what colour they had when
  * captured is used. If the input is a test room, which also holds the true answers, the
@@ -12,8 +15,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { decodeRoom, encodeRoom } from '../src/scan/file.ts';
 import { scoreThings, scoreWake } from '../src/wake/measure.ts';
+import { stir } from '../src/wake/rest.ts';
 import { toScan } from '../src/wake/scan.ts';
-import { segment } from '../src/wake/segment.ts';
+import { wakeThings } from '../src/wake/things.ts';
 import { threadRunner } from '../src/wake/threads.ts';
 import { wake } from '../src/wake/wake.ts';
 
@@ -39,14 +43,11 @@ const result = await wake(scan, {
     process.stdout.write(`\r${stage}: ${((100 * done) / total).toFixed(0)}%   `);
   },
 });
-const bytes = encodeRoom(result.room);
-mkdirSync(dirname(output), { recursive: true });
-writeFileSync(output, bytes);
 const glowing = result.room.emitters.filter((e) => !e.bulb).length;
 console.log(
-  `\r${output}: ${scan.surfels.count.toLocaleString('en')} surfels, ` +
+  `\r${scan.surfels.count.toLocaleString('en')} surfels, ` +
     `${result.lamps.length} hidden lamps found, ${glowing} more lights that glow, ` +
-    `${(bytes.length / 1e6).toFixed(1)} MB, ${((Date.now() - started) / 1000).toFixed(0)} s`,
+    `${((Date.now() - started) / 1000).toFixed(0)} s`,
 );
 for (const lamp of result.lamps) {
   console.log(
@@ -86,16 +87,22 @@ if (hasTruth) {
   );
 }
 
+let room = result.room;
 if (args.get('things') !== 'no') {
-  // Not yet part of the woken room: which surfels move together, from the woken colours.
+  // The things in the room: which surfels move together, their shapes, and whether they
+  // stay where they are when let go.
   const before = Date.now();
-  const seg = segment(result.room.surfels);
+  const things = await wakeThings(result.room, {
+    onStage: (stage) => process.stdout.write(`\r${stage}...   `),
+  });
+  room = things.room;
+  const seg = things.segmentation;
   let seen = 0;
   for (let i = 0; i < seg.hidden.length; i++) if (!seg.hidden[i]) seen++;
   console.log(
-    `\nThings: ${seg.count - 1} found beside the room itself, from the ` +
+    `\rThings: ${seg.count - 1} found beside the room itself, from the ` +
       `${seen.toLocaleString('en')} surfels a camera can have seen, ` +
-      `in ${((Date.now() - before) / 1000).toFixed(1)} s`,
+      `in ${((Date.now() - before) / 1000).toFixed(0)} s`,
   );
   if (hasTruth) {
     const score = scoreThings(seg.thing, source, 0.75, seg.hidden);
@@ -123,4 +130,27 @@ if (args.get('things') !== 'no') {
         : `  not whole: ${some.map(([kind, [whole, all]]) => `${kind} (${all - whole} of ${all})`).join(', ')}`,
     );
   }
+  console.log(
+    `Shapes: ${things.pieces} convex pieces for the things, ${things.roomPieces} pieces and ` +
+      `${things.triangles} triangles for the room`,
+  );
+  const joined = new Set(things.fastened.map((f) => `${f.round}:${f.object}`)).size;
+  console.log(
+    `At rest: ${joined} things did not stay put when let go and were fastened to what they touch, ` +
+      `${things.weighted} stand with a heavy foot; ${room.objects.length - 1} things are left` +
+      (things.left.length > 0 ? `, ${things.left.length} of them still do not stay` : ''),
+  );
+  // The measure of a room that holds together: let go of everything at once.
+  const still = { seconds: 3, far: 0.02, turn: 5, speed: Infinity };
+  const moved = await stir(room, still);
+  const fell = await stir(room, { ...still, far: 0.2, turn: 45 });
+  console.log(
+    `  with all of them let go at once, ${room.objects.length - 1 - moved.length} stay within 2 cm and 5 degrees ` +
+      `for 3 s; ${fell.length} move further than 20 cm or turn over`,
+  );
 }
+
+const bytes = encodeRoom(room);
+mkdirSync(dirname(output), { recursive: true });
+writeFileSync(output, bytes);
+console.log(`\n${output}: ${(bytes.length / 1e6).toFixed(1)} MB`);

@@ -30,11 +30,13 @@ Roomwake turns a scan into a room that behaves like one:
 
   ![Left: the room as captured. Right: the same room after waking it from the captured colours alone, with two of the lamps that were found switched off; it is lit by the window, the desk lamp and the laptop screen.](docs/media/lamps-found.jpg)
 
+- **Waking a scan, second stage: the things.** The same command then finds which surfels move together, with no learned model, builds a collision shape for each thing out of convex pieces, and tests the result against one fact about every scan: the room was at rest. Each thing is let go in the physics engine; one that falls was not a thing by itself and is fastened to what it touches. From the test room's scan alone, 66 of its 136 movable objects come out whole, among them all the furniture but the chair and half the books, and when everything in the woken room is let go at once, nothing falls over and nothing is thrown. Open it and carry the floor lamp: a lamp that was found, with a bulb that was found, in a room whose floor and walls were found. [How, the numbers, and what fails](docs/how-it-works.md#the-things-in-it).
+
 - **A test room with known answers.** `npm run room` models a furnished study, lets it settle under gravity, covers it in surfels and simulates the light in it with ray tracing, following every bounce until it is absorbed. It stands in for a scan, with the advantage that the true surface colours, objects and lamps are known, so every step can be checked against them.
 
 ## What does not work yet
 
-- **Waking a scan, the rest.** The light is recovered from the captured colours alone (above). The separate things are found but not yet built into the woken room: from the scan alone, 67 of the test room's 136 movable objects come out whole, among them all the furniture but the chair, and half the books; a tower of blocks comes out as one thing ([how, and what fails](docs/how-it-works.md#the-things-in-it)). They have no collision shapes yet, so a room woken that way is still one piece: its lamps switch and dim, but nothing can be carried. The demo's main room therefore still takes its objects, collision shapes, colours and lamps from the generator of the test room.
+- **Waking a scan, the rest.** Half the test room's objects do not come out whole: a tower of blocks is one thing, and books of one colour standing side by side are one book. Some things that are separate get fastened to a neighbour, and things shift by a few centimetres when they are first disturbed (the bookcase creeps 5 cm with its books). Where a thing stood, the floor is dark, because no camera saw it. The demo's main room therefore still takes its objects, collision shapes, colours and lamps from the generator of the test room; the woken one is a second room to open (see "Try it").
 - **Real scans.** No importer yet. A real scan also has holes where the camera never looked (under the sofa, behind the bookcase), which the test room does not.
 - **Headsets**, and the **programming interface**: there is a page global for scripts (see [AGENTS.md](AGENTS.md)) but no stable API, command-line tool or MCP server yet.
 
@@ -55,10 +57,10 @@ npm run dev    # then open http://localhost:4100/
 To wake the test room from its captured colours alone, and see how close that comes to the truth:
 
 ```bash
-npm run wake   # about 25 seconds; writes demo/public/rooms/study-woken.rwk and prints the scores
+npm run wake   # about 2 minutes; writes demo/public/rooms/study-woken.rwk and prints the scores
 ```
 
-Then open `http://localhost:4100/?room=./rooms/study-woken.rwk`. Its lights are the ones that were found.
+Then open `http://localhost:4100/?room=./rooms/study-woken.rwk`. Its lights, its things and their shapes are the ones that were found.
 
 | To               | Mouse                               | Touch                        |
 | ---------------- | ----------------------------------- | ---------------------------- |
@@ -79,7 +81,7 @@ Then open `http://localhost:4100/?room=./rooms/study-woken.rwk`. Its lights are 
 ## Roadmap
 
 1. **Hands on the test room**: carry a lamp, watch light and shadows follow, knock things over. _(done)_
-2. **Wake a scan by itself**: recover surface colours, lamps, objects and collision shapes from captured colours alone, and measure the result against the test room's known answers. _(The light is done: surface colours, glowing surfaces and hidden lamps. The things in a scan are found; giving them collision shapes is next.)_
+2. **Wake a scan by itself**: recover surface colours, lamps, objects and collision shapes from captured colours alone, and measure the result against the test room's known answers. _(Built end to end: the light, the things, their shapes. Next: more of the objects whole, and the surfaces no camera saw.)_
 3. **Real scans**: import Gaussian-splat scans of real rooms.
 4. **Headsets**: WebXR, with your hands.
 5. **For programs and agents**: a JavaScript API, a command-line tool and an MCP server.
