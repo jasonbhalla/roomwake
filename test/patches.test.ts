@@ -95,4 +95,35 @@ describe('patches', async () => {
     expect(fromSurfels).toBeGreaterThan(48);
     expect(fromSurfels).toBeLessThan(62);
   });
+
+  it('joins slivers to their neighbours', () => {
+    const whole = buildPatches(room, { size: 0.3, least: 0 });
+    expect(patches.count).toBeLessThan(whole.count);
+    // The same surface is shared out, and every surfel still has its patch.
+    const area = (p: typeof patches) => {
+      let a = 0;
+      for (let k = 0; k < p.count; k++) a += Math.PI * p.radius[k] ** 2;
+      return a;
+    };
+    expect(area(patches)).toBeCloseTo(area(whole), 3);
+    for (let i = 0; i < s.count; i++) {
+      const p = patches.member[i];
+      expect(p).toBeGreaterThanOrEqual(0);
+      expect(p).toBeLessThan(patches.count);
+      // A surfel stays with its own object and kind of cover.
+      expect(patches.object[p]).toBe(s.object[i]);
+      expect(patches.covered[p]).toBe(whole.covered[whole.member[i]]);
+    }
+    // What is left below the least size had no neighbour to join.
+    const least = 0.06 * 0.3 * 0.3;
+    const small = (p: typeof patches) => {
+      let k = 0;
+      for (let q = 0; q < p.count; q++) {
+        const a = Math.PI * p.radius[q] ** 2;
+        if (a > 0 && a < least) k++;
+      }
+      return k;
+    };
+    expect(small(patches)).toBeLessThan(0.5 * small(whole));
+  });
 });

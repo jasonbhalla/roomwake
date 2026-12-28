@@ -21,6 +21,11 @@ export interface PatchOptions {
   areas?: Float32Array;
   /** Surfaces closer than this along their normal (metres) may share a patch. */
   slab?: number;
+  /**
+   * Patches smaller than this (m²) join a neighbour on the same surface. Default: 6% of a
+   * grid cell's face. 0 keeps every patch.
+   */
+  least?: number;
 }
 
 /**
@@ -236,6 +241,7 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
         0,
         0,
         under(i),
+        face,
       ]);
     }
     surfelPatch[i] = p;
@@ -259,6 +265,73 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
       c[19 + k] += colour * a;
       const reflected = Math.max(0, colour - s.emission[i * 3 + k]);
       if (share) c[22 + k] += (reflected * a * share[i * 3 + k]) / 255;
+    }
+  }
+
+  // Slivers. Where the grid cuts a corner off a surface, a patch of a few square
+  // centimetres is left over. Each costs a row and a column of the matrix and tells nothing
+  // its neighbour does not, so it joins the nearest patch of the same surface: same object,
+  // facing, emitter and kind of cover, close by, and in the same sheet.
+  const least = opts.least ?? 0.06 * size * size;
+  if (least > 0) {
+    /** The patch each patch has joined, or itself. */
+    const into = Int32Array.from(acc.keys());
+    const reach2 = (1.5 * size) ** 2;
+    const summed = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 19, 20, 21, 22, 23, 24];
+    const mergeSmall = (list: number[]): void => {
+      // Smallest first, so that slivers gather before they are looked at again.
+      const small = list.filter((p) => acc[p][0] < least).sort((a, b) => acc[a][0] - acc[b][0]);
+      for (const p of small) {
+        const c = acc[p];
+        if (c[0] >= least) continue;
+        const nl = Math.hypot(c[4], c[5], c[6]) || 1;
+        let best = -1;
+        let bestD = reach2;
+        for (const q of list) {
+          if (q === p || into[q] !== q) continue;
+          const d = acc[q];
+          const ex = d[1] / d[0] - c[1] / c[0];
+          const ey = d[2] / d[0] - c[2] / c[0];
+          const ez = d[3] / d[0] - c[3] / c[0];
+          const d2 = ex * ex + ey * ey + ez * ez;
+          if (d2 >= bestD) continue;
+          const off = (ex * c[4] + ey * c[5] + ez * c[6]) / nl;
+          if (Math.abs(off) > slab) continue;
+          best = q;
+          bestD = d2;
+        }
+        if (best < 0) continue;
+        const d = acc[best];
+        for (const k of summed) d[k] += c[k];
+        into[p] = best;
+      }
+    };
+    // Twice: first among patches under the same thing, then, for the slivers still left
+    // (the strip of a book's side that a second neighbour touches), under any thing.
+    for (const sameCover of [true, false]) {
+      const groups = new Map<string, number[]>();
+      for (const [p, c] of acc.entries()) {
+        if (c[18] === SEALED || into[p] !== p) continue;
+        const key = `${c[13]}|${c[26]}|${c[14]}|${c[18]}|${sameCover ? c[25] : ''}`;
+        const list = groups.get(key);
+        if (list) list.push(p);
+        else groups.set(key, [p]);
+      }
+      for (const list of groups.values()) if (list.length > 1) mergeSmall(list);
+    }
+    // Close the gaps in the numbering.
+    const renumber = new Int32Array(acc.length).fill(-1);
+    let kept = 0;
+    for (let p = 0; p < acc.length; p++) {
+      if (into[p] !== p) continue;
+      renumber[p] = kept;
+      acc[kept++] = acc[p];
+    }
+    acc.length = kept;
+    for (let i = 0; i < s.count; i++) {
+      let p = surfelPatch[i];
+      while (into[p] !== p) p = into[p];
+      surfelPatch[i] = renumber[p];
     }
   }
 
