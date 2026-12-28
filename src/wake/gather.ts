@@ -102,12 +102,22 @@ export interface BrightSet {
   chance: Float32Array;
   /** The bright surfels alone as disks, numbered as in `index`. */
   bvh: DiskBvhData;
+  /**
+   * Where the disks are cut off at the rims of their surfaces, when they are: per surfel
+   * of `index`, twice, a vector in the disk's plane and a distance (see `surfelRims`).
+   */
+  clip?: Float32Array;
 }
 
 export const luminance = (a: ArrayLike<number>, i: number): number =>
   0.2126 * a[i * 3] + 0.7152 * a[i * 3 + 1] + 0.0722 * a[i * 3 + 2];
 
-export function brightSet(s: Surfels, mask: Uint8Array, rims?: Float32Array): BrightSet {
+export function brightSet(
+  s: Surfels,
+  mask: Uint8Array,
+  rims?: Float32Array,
+  rims2?: Float32Array,
+): BrightSet {
   const list: number[] = [];
   for (let i = 0; i < s.count; i++) if (mask[i]) list.push(i);
   const index = Uint32Array.from(list);
@@ -118,6 +128,8 @@ export function brightSet(s: Surfels, mask: Uint8Array, rims?: Float32Array): Br
   const normal = new Float32Array(m * 3);
   const radius = new Float32Array(m);
   const clip = rims ? new Float32Array(m * 4) : undefined;
+  const clip2 = rims2 ? new Float32Array(m * 4) : undefined;
+  const both = rims ? new Float32Array(m * 8).fill(Infinity) : undefined;
   let total = 0;
   for (let k = 0; k < m; k++) {
     const i = index[k];
@@ -126,6 +138,9 @@ export function brightSet(s: Surfels, mask: Uint8Array, rims?: Float32Array): Br
     normal.set(s.normal.subarray(i * 3, i * 3 + 3), k * 3);
     radius[k] = s.radius[i];
     if (clip && rims) clip.set(rims.subarray(i * 4, i * 4 + 4), k * 4);
+    if (clip2 && rims2) clip2.set(rims2.subarray(i * 4, i * 4 + 4), k * 4);
+    if (both && rims) both.set(rims.subarray(i * 4, i * 4 + 4), k * 8);
+    if (both && rims2) both.set(rims2.subarray(i * 4, i * 4 + 4), k * 8 + 4);
   }
   let run = 0;
   for (let k = 0; k < m; k++) {
@@ -134,7 +149,14 @@ export function brightSet(s: Surfels, mask: Uint8Array, rims?: Float32Array): Br
     run += chance[k];
     cdf[k] = run;
   }
-  return { mask, index, cdf, chance, bvh: buildDiskBvh(position, normal, radius, m, clip) };
+  return {
+    mask,
+    index,
+    cdf,
+    chance,
+    bvh: buildDiskBvh(position, normal, radius, m, clip, clip2),
+    clip: both,
+  };
 }
 
 /**
@@ -146,12 +168,19 @@ export function brightSet(s: Surfels, mask: Uint8Array, rims?: Float32Array): Br
  *
  * `lit` receives the irradiance from the bright set, whose surfels are too small and too
  * strong to be found by chance. Rays are aimed at them: a bright surfel is picked in
- * proportion to its power, then a point on its disk, and a ray is sent that way. If the
+ * proportion to its power, then a point on its disk (a point on a part that is cut off at
+ * a rim is no aim at all, and nothing is sent), and a ray is sent that way. If the
  * first thing it meets is bright (the surfel aimed at or another), its radiance L counts
  * with the weight cos θ / p, where p is how likely that direction was to be picked
  * (`DiskBvh.directionDensity`). Disks overlap, and scans have surfaces in layers; because
  * p adds up every bright disk the ray passes through, each piece of surface counts once,
  * and no estimate of the area a surfel stands for is needed.
+ *
+ * A ray over the hemisphere can meet a bright surfel too, and an aimed ray goes a way that
+ * a ray over the hemisphere could have gone. Each such ray is weighted by the density of
+ * both kinds together (the balance heuristic), which leaves the sum right and bounds what
+ * any one ray can add: aiming alone fails next to a bright surface, where the few rays
+ * aimed at the nearest disks weigh thousands of times more than the rest.
  *
  * Both are rgb per surfel. `reach` receives the harmonic mean of the distances to what the
  * surfel sees: the scale over which its light changes.
@@ -175,6 +204,7 @@ export function gatherCaptured(
   const M = bright.index.length > 0 ? settings.brightSamples : 0;
   const total = M > 0 ? bright.cdf[bright.cdf.length - 1] : 0;
   const chance = bright.chance;
+  const cut = bright.clip;
   // A generator per call, seeded from the range, so that results do not depend on how the
   // work is split between threads.
   let state = ((settings.seed ?? 1) * 0x9e3779b1 + first * 0x85ebca6b) | 0;
@@ -208,6 +238,10 @@ export function gatherCaptured(
     let r = 0;
     let g = 0;
     let b = 0;
+    // Light from bright surfels.
+    let br = 0;
+    let bg = 0;
+    let bl = 0;
     let near = 0;
     for (let k = 0; k < R; k++) {
       const u1 = (k + rand()) / R;
@@ -222,8 +256,19 @@ export function gatherCaptured(
       if (!bvh.closest(ox, oy, oz, dx, dy, dz, 0, Infinity)) continue;
       near += 1 / Math.max(bvh.t, 1e-3);
       const j = bvh.prim;
-      // The back of a surfel has no captured colour; bright ones are counted below.
-      if (!bvh.front || bright.mask[j]) continue;
+      // The back of a surfel has no captured colour.
+      if (!bvh.front) continue;
+      if (bright.mask[j]) {
+        // A bright surfel met by chance. An aimed ray could have come this way too, so the
+        // two kinds of ray share it (see below).
+        if (M === 0) continue;
+        const density = brightBvh.directionDensity(ox, oy, oz, dx, dy, dz, 0, chance);
+        const w = lz / ((R * lz) / Math.PI + M * density);
+        br += C[j * 3] * w;
+        bg += C[j * 3 + 1] * w;
+        bl += C[j * 3 + 2] * w;
+        continue;
+      }
       r += C[j * 3];
       g += C[j * 3 + 1];
       b += C[j * 3 + 2];
@@ -234,9 +279,6 @@ export function gatherCaptured(
     dim[i * 3 + 2] = b * k1;
     if (reach) reach[i] = near > 0 ? R / near : Infinity;
 
-    r = 0;
-    g = 0;
-    b = 0;
     for (let k = 0; k < M; k++) {
       const target = ((k + rand()) / M) * total;
       let lo = 0;
@@ -258,9 +300,21 @@ export function gatherCaptured(
       const angle = 2 * Math.PI * rand();
       const u = rr * Math.cos(angle);
       const v = rr * Math.sin(angle);
-      let dx = P[j * 3] + u * (1 + js * jx * jx * ja) + v * jb - ox;
-      let dy = P[j * 3 + 1] + u * js * jb + v * (js + jy * jy * ja) - oy;
-      let dz = P[j * 3 + 2] - u * js * jx - v * jy - oz;
+      // From the centre of j to the point.
+      const hx = u * (1 + js * jx * jx * ja) + v * jb;
+      const hy = u * js * jb + v * (js + jy * jy * ja);
+      const hz = -u * js * jx - v * jy;
+      // The density below counts only what is left of each disk, so aims at what is cut
+      // off must not be sent: the ray would be counted as if aimed at what it meets.
+      if (
+        cut &&
+        (hx * cut[lo * 8] + hy * cut[lo * 8 + 1] + hz * cut[lo * 8 + 2] > cut[lo * 8 + 3] ||
+          hx * cut[lo * 8 + 4] + hy * cut[lo * 8 + 5] + hz * cut[lo * 8 + 6] > cut[lo * 8 + 7])
+      )
+        continue;
+      let dx = P[j * 3] + hx - ox;
+      let dy = P[j * 3 + 1] + hy - oy;
+      let dz = P[j * 3 + 2] + hz - oz;
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (d < 1e-6) continue;
       dx /= d;
@@ -275,14 +329,18 @@ export function gatherCaptured(
       if (!bvh.front || !bright.mask[h]) continue;
       const density = brightBvh.directionDensity(ox, oy, oz, dx, dy, dz, 0, chance);
       if (density <= 0) continue;
-      const w = ci / density;
-      r += C[h * 3] * w;
-      g += C[h * 3 + 1] * w;
-      b += C[h * 3 + 2] * w;
+      // This direction could also have come up among the R rays over the hemisphere, with
+      // density cos θ / π. Dividing by the density of both kinds together keeps any one ray
+      // from counting for much: without it, a bright surface a few millimetres away (the
+      // inside of a shade seen from the inside of the shade) gives a few rays an enormous
+      // weight and all others next to none.
+      const w = ci / ((R * ci) / Math.PI + M * density);
+      br += C[h * 3] * w;
+      bg += C[h * 3 + 1] * w;
+      bl += C[h * 3 + 2] * w;
     }
-    const k2 = M > 0 ? 1 / M : 0;
-    lit[i * 3] = r * k2;
-    lit[i * 3 + 1] = g * k2;
-    lit[i * 3 + 2] = b * k2;
+    lit[i * 3] = br;
+    lit[i * 3 + 1] = bg;
+    lit[i * 3 + 2] = bl;
   }
 }

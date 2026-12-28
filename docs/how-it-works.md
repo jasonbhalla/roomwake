@@ -24,6 +24,8 @@ The renderer ([`src/render`](../src/render)) is written directly on WebGL2. It d
 
 Because the result of pass 2 is a set of per-pixel surface attributes (a G-buffer) and not final colours, the lights are evaluated once per pixel, not once per surfel. Surfels are stored in chunks with a bounding box each, and chunks outside the view are skipped.
 
+**Where surfaces end.** A disk is wider than the piece of surface it stands for, so at the edge of a table or the lip of a lampshade it hangs over by up to its radius. That makes edges ragged, and it narrows every opening that light passes through. The overhang is cut off ([`src/light/rims.ts`](../src/light/rims.ts)). For each surfel, take its neighbours on the same surface, laid out in its plane, and the smallest convex outline around them. In the middle of a surface the outline lies far out on every side; at a rim one side of it runs past the surfel, along the outermost row of surfels, and no surface was seen beyond that line. The disk is cut there, a fifth of the surfel spacing further out. Of the sides that pass through a disk, the one or two that together cut off the most are kept, which at a corner are the two edges. Measured on a flat plate with known edges, the cut lands 0.07 radii past the true edge on average, between 0.17 radii short and 0.2 past. It takes about two seconds for 400,000 surfels, in a worker after the room is on screen, and each surfel carries its cuts to the GPU as eight bytes. Surfaces that something lies on are cut where their cover ends, so that the dark patch of wall behind a picture does not show around the frame.
+
 ## Light straight from the lamps
 
 A lamp's bulb is a small sphere. At a surface point at distance `d`, with `θ` the angle between the surface normal and the direction to the bulb,
@@ -32,7 +34,7 @@ A lamp's bulb is a small sphere. At a surface point at distance `d`, with `θ` t
 
 where `I` is the bulb's radiant intensity and `V` is the fraction of the bulb that the point can see.
 
-`V` comes from **shadow maps**. For each bulb the room is drawn six times from the bulb's position, once per face of a cube, storing depth. All faces of all bulbs live in one depth texture. The shadow maps are drawn from the same surfels as the picture, so anything that is in the scan casts a shadow, and when an object or a lamp moves the shadows follow with no extra data.
+`V` comes from **shadow maps**. For each bulb the room is drawn six times from the bulb's position, once per face of a cube, storing depth. All faces of all bulbs live in one depth texture. The shadow maps are drawn from the same surfels as the picture, cut off at the rims of their surfaces in the same way, so anything that is in the scan casts a shadow, an opening lets through the light it should, and when an object or a lamp moves the shadows follow with no extra data.
 
 Soft edges use the bulb's size (**percentage-closer soft shadows**): a first set of samples around the point's position in the shadow map estimates how far in front the blockers are; the farther the blocker is from the surface relative to the bulb, the wider the area a second set of samples averages over. A shadow is sharp where the object touches the floor and soft far from it.
 
@@ -75,16 +77,16 @@ is what row `i` of the matrix is off by, and the renderer multiplies what patch 
 
 There is no such correction per surfel, on purpose. It would make the woken room match the scan pixel for pixel, and it would freeze the shadows and glows of the capture into the surfaces, to stay behind as ghosts when the lamp is carried off.
 
-Measured on the draft test room (5,422 patches) with everything where it was captured, by `node scripts/light.ts`, which redoes the patch light on the CPU and compares it with the room file, over all surfaces that can be seen:
+Measured on the draft test room (4,619 patches) with everything where it was captured, by `node scripts/light.ts`, which redoes the patch light on the CPU and compares it with the room file, over all surfaces that can be seen:
 
 | Bounced light, live ÷ captured | Everything | Floor | Ceiling | Walls | Things |
 | ------------------------------ | ---------- | ----- | ------- | ----- | ------ |
-| Form factors as computed       | 0.88       | 0.85  | 0.89    | 0.89  | 0.87   |
-| Matched to the capture         | 0.98       | 0.97  | 0.99    | 0.99  | 0.97   |
+| Form factors as computed       | 0.88       | 0.87  | 0.91    | 0.90  | 0.84   |
+| Matched to the capture         | 0.99       | 0.98  | 1.00    | 0.99  | 0.99   |
 
-The colour a surfel sends out is then off by 6% on average (11% without the gain), which is what one value per 30 cm patch cannot follow. In the browser, from the viewpoint of the README's pictures, the woken room and the scan differ by 4 of 255 per colour channel on average, and the woken picture has 96% of the scan's brightness (97% in the finer "good" room; before the matching and the rays it was 76%, and the pictures differed by 20 of 255). The same holds for a room woken from its captured colours alone by `npm run wake`, whose lamps and whose `bulbShare` are the wake's own findings.
+The colour a surfel sends out is then off by 7% on average (11% without the gain), which is what one value per 30 cm patch cannot follow. In the browser, from the viewpoint of the README's pictures, the woken room and the scan differ by 3.5 of 255 per colour channel on average, and the woken picture has 98% of the scan's brightness (the same in the finer "good" room; before the matching and the rays it was 76%, and the pictures differed by 20 of 255). A room woken from its captured colours alone by `npm run wake`, whose lamps and whose `bulbShare` are the wake's own findings, differs from its scan by 4.3 of 255.
 
-What remains is mostly light straight from the bulbs: at the patches of the walls, ceiling and floor of the draft room it is 8 to 21% weaker live than captured (3 to 14% in the good room), because the surfel disks at the rim of a lampshade hang over its opening in the shadow maps and narrow the cone of light that leaves it. The wake's own ray tracing cuts such overhangs off at the rim ([`surfelRims`](../src/light/area.ts)); the shadow maps do not yet.
+Light straight from the bulbs, read back from the GPU at the patches (`Renderer.readPatchLight()`), is within 2% of the captured light on the walls, ceiling and floor of the draft room, and within 4% on its things; in the good room the floor gets 8% too little and the rest is within 3%. Before disks were cut off at rims, the walls, ceiling and floor got 8 to 21% too little: the disks at the lip of a lampshade hung over its opening and narrowed the cone of light that leaves it.
 
 ## Things that move
 
@@ -120,7 +122,7 @@ The simulation ([`src/trace/irradiance.ts`](../src/trace/irradiance.ts)) traces 
 
 What comes out is a converged solution: the light every surfel sends out is the light the other surfels receive from it, as in a real room. Two tests hold it to exact answers: inside a glowing box every surfel must receive `π · L / (1 − ρ)`, and a closed room must absorb exactly the power its bulb gives off.
 
-The simulation is independent of the live renderer: different code, a different method (rays against triangles, not patches and shadow maps), run on the CPU. Where the live picture at `wake = 1` matches the simulated capture at `wake = 0`, two unrelated computations agree. Today the live bounced light comes out weaker than the simulated one: redoing the live patch solve on the CPU and comparing it with the captured light gives 84% of the bounced light over the whole test room (87% on the ceiling and on the movable things, 78% on the floor, 77% on the walls).
+The simulation is independent of the live renderer: different code, a different method (rays against triangles, not patches and shadow maps), run on the CPU. Where the live picture at `wake = 1` matches the simulated capture at `wake = 0`, two unrelated computations agree. How closely they do is measured under "Matching the capture" above.
 
 The room file also keeps the true albedo, objects, collision shapes and lamps. The demo uses those directly; `npm run wake` ignores them and works them out again (see below).
 
@@ -142,8 +144,9 @@ Every bounce is in it, because the light a wall bounced onto the floor is in the
 
 Here there is no model: the surfels are the only geometry, and the integral is taken by casting rays against their disks ([`gather.ts`](../src/wake/gather.ts)). Three things make that work:
 
-- **Disks are wider than the surface they stand for.** A ray that starts on a table near its edge meets the back of the disks of the table's side. Rays therefore pass through backs: a solid thing that really is in the way shows a front first. And disks that hang over the rim of their surface are cut off along the rim, which is found from how the neighbouring surfels are spread ([`surfelRims`](../src/light/area.ts)).
+- **Disks are wider than the surface they stand for.** A ray that starts on a table near its edge meets the back of the disks of the table's side. Rays therefore pass through backs: a solid thing that really is in the way shows a front first. And disks that hang over the rim of their surface are cut off along the rim, as they are for drawing ([`surfelRims`](../src/light/rims.ts)).
 - **Small bright surfaces are aimed at.** Most rays are spread over the hemisphere and bring back the colour of what they meet. A lampshade seen from across the room would be met by one ray in a thousand, so surfels far brighter than the average are sampled on purpose: one is picked in proportion to its power, then a point on its disk, and a ray is sent that way. The ray counts with the weight `L · cos θ / p`, where `p` is how likely its direction was. `p` is summed over every bright disk the ray passes through, so overlapping disks and surfaces that lie in layers are counted once, and the area a surfel stands for never has to be estimated.
+- **The two kinds of ray share what both can reach.** Aiming alone fails right next to a bright surface, such as inside a lampshade or behind a glowing panel: the few rays aimed at the nearest disks weigh thousands of times more than the others, and the sum is noise. So a ray of either kind that meets a bright surfel is weighted by the density of both kinds together (the balance heuristic of multiple importance sampling: Veach and Guibas, [SIGGRAPH 1995](https://dl.acm.org/doi/10.1145/218380.218498)), which leaves the sum right and bounds what one ray can add.
 - **The result is averaged only as far as the light stays even**: over neighbouring surfels within a fifth of the distance to what the surfel sees.
 
 ### Lamps the scan does not show
@@ -162,26 +165,26 @@ Surfels that got next to no light (the floor under a rug, the back of a book aga
 
 ### How close it gets
 
-`npm run wake` wakes the test room from its captured colours alone and scores the result against the true answers in the file. On the draft test room (380,000 surfels, about 25 seconds on a 12-core desktop):
+`npm run wake` wakes the test room from its captured colours alone and scores the result against the true answers in the file. On the draft test room (380,000 surfels, about 30 seconds on a 12-core desktop):
 
 |                                        | Woken | Captured colour, scaled as well as one number can |
 | -------------------------------------- | ----- | ------------------------------------------------- |
-| Surface colour, mean error (of 0 to 1) | 0.049 | 0.178                                             |
-| Surface colour, median relative error  | 6%    | 52%                                               |
-| Surfels within 10% of the true colour  | 65%   | 7%                                                |
-| Surfels within 20%                     | 80%   | 22%                                               |
+| Surface colour, mean error (of 0 to 1) | 0.041 | 0.178                                             |
+| Surface colour, median relative error  | 5%    | 52%                                               |
+| Surfels within 10% of the true colour  | 70%   | 7%                                                |
+| Surfels within 20%                     | 84%   | 22%                                               |
 
-These are the 55% of surfels that had light on them. The filled-in rest is a guess (median error 66%).
+These are the 55% of surfels that had light on them. The filled-in rest is a guess (median error 67%).
 
 | Hidden bulb | Found      | Intensity found, of the true |
 | ----------- | ---------- | ---------------------------- |
-| Floor lamp  | 1.1 cm off | 94%                          |
-| Table lamp  | 0.8 cm off | 103%                         |
-| Desk lamp   | 0.1 cm off | 54%                          |
+| Floor lamp  | 1.1 cm off | 93%                          |
+| Table lamp  | 0.8 cm off | 96%                          |
+| Desk lamp   | 0.1 cm off | 50%                          |
 
-No lamp is found where there is none. Of the surfels that truly glow, 98% are found, and 97% of those marked do; the two lights that are not hidden bulbs (the window and the laptop screen) each come out as one light, and nothing else does.
+No lamp is found where there is none. Of the surfels that truly glow, 99% are found, and all of those marked do; the two lights that are not hidden bulbs (the window and the laptop screen) each come out as one light, and nothing else does.
 
-The gathered light itself, with the true bulbs added, is within 3% of the true light on average over the open floor, walls and ceiling. It is worst in cracks and corners, where the disks are a poor stand-in for the surface.
+The gathered light itself, with the true bulbs added, is within 2% of the true light on the floor around the floor lamp, ring by ring out to 2.4 m. It is worst in cracks and corners, where the disks are a poor stand-in for the surface.
 
 What this does not show:
 
@@ -196,7 +199,6 @@ Among recent methods that recover materials and lights of indoor scenes, Factori
 ### Still to build
 
 - **Objects.** Grouping surfels into things that move together, filling the sides the camera never saw, and fitting collision shapes. Until then a woken room is one piece: its lamps switch and dim, and nothing can be carried.
-- **Live light that agrees with the capture**, by scaling the live solution to the gathered one where nothing has moved.
 - **Real scans.**
 
 The test room gives the true answer for each of these, so each can be measured as it is built.

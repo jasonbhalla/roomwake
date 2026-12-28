@@ -5,7 +5,8 @@
  * captured, find the lamps the scan does not show, and divide the light out to get each
  * surface's own colour.
  */
-import { surfelAreas, surfelRims } from '../light/area.ts';
+import { surfelAreas } from '../light/area.ts';
+import { surfelRims } from '../light/rims.ts';
 import { smoothOverSurface } from '../light/smooth.ts';
 import { createSurfels, type Room, type RoomEmitter, type Surfels } from '../scan/room.ts';
 import { buildDiskBvh } from '../trace/bvh.ts';
@@ -93,10 +94,11 @@ export async function capturedLight(scan: Room, opts: WakeOptions = {}): Promise
   const mask = new Uint8Array(n);
   for (let i = 0; i < n; i++) if (luminance(s.color, i) > factor * mean) mask[i] = 1;
   // Disks hang over the rims of their surfaces; cut that off, or openings look too narrow.
-  const rims = opts.rims === false ? undefined : surfelRims(s);
-  const bright = brightSet(s, mask, rims);
+  const rims2 = opts.rims === false ? undefined : new Float32Array(n * 4).fill(Infinity);
+  const rims = opts.rims === false ? undefined : surfelRims(s, 0, n, { second: rims2 });
+  const bright = brightSet(s, mask, rims, rims2);
 
-  const bvh = buildDiskBvh(s.position, s.normal, s.radius, n, rims);
+  const bvh = buildDiskBvh(s.position, s.normal, s.radius, n, rims, rims2);
   const job: WakeJob = {
     kind: 'gather',
     count: n,
@@ -125,6 +127,7 @@ export async function capturedLight(scan: Room, opts: WakeOptions = {}): Promise
         disks: runner.share(bright.bvh.disks),
         clip: bright.bvh.clip && runner.share(bright.bvh.clip),
       },
+      clip: bright.clip && runner.share(bright.clip),
     },
     settings: { rays: 64, brightSamples: 48, seed: 1, ...opts.gather },
     dim: runner.floats(n * 3),

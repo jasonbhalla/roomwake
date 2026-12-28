@@ -58,7 +58,7 @@ Movement takes time: after `moveHand`, wait (`await new Promise((r) => setTimeou
 - `src/math` vectors, quaternions, matrices, random numbers
 - `src/scan` room data model (`room.ts`), `.rwk` file format (`file.ts`), packing (`encode.ts`)
 - `src/render` WebGL2 renderer (`renderer.ts`), all GLSL (`shaders.ts`)
-- `src/light` patches (`patches.ts`), form factors (`transport.ts`), worker pool (`light-transport.ts`), surfel areas and rims (`area.ts`), covered surfaces (`cover.ts`), matching the live light to the capture (`calibrate.ts`), the same light redone on the CPU (`reference.ts`)
+- `src/light` patches (`patches.ts`), form factors (`transport.ts`), worker pool (`light-transport.ts`), surfel areas (`area.ts`), where surfaces end (`rims.ts`), covered surfaces (`cover.ts`), matching the live light to the capture (`calibrate.ts`), the same light redone on the CPU (`reference.ts`)
 - `src/trace` BVHs (`bvh.ts`), reference light simulation (`irradiance.ts`), its multi-threaded passes (`bake.ts`)
 - `src/scene` test-room construction: meshes, materials, sampling, `rooms/study.ts`
 - `src/wake` from a scan to a room: the light at capture (`gather.ts`), hidden lamps (`lamps.ts`), the pipeline (`wake.ts`), scoring against the truth (`measure.ts`)

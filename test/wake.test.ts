@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createSurfels } from '../src/scan/room.ts';
+import { buildDiskBvh, DiskBvh } from '../src/trace/bvh.ts';
+import { brightSet, gatherCaptured } from '../src/wake/gather.ts';
 import { brightClusters, fitIntensities } from '../src/wake/lamps.ts';
 import { scoreWake } from '../src/wake/measure.ts';
 import { toScan } from '../src/wake/scan.ts';
@@ -45,6 +47,38 @@ describe('bright clusters', () => {
     expect(flat.members.length).toBe(patch);
     expect(flat.enclosure).toBeLessThan(0.01);
     expect(flat.area).toBeCloseTo(0.1, 5);
+  });
+});
+
+describe('light gathered from bright surfels', () => {
+  it('counts a bright disk once, also when another is aimed at past its rim', () => {
+    // A surfel at the origin, facing up (set 2 mm low, since rays start 2 mm above it).
+    // Far above it a bright disk of which half is cut off at a rim; close above it a small
+    // bright disk, right on the way to the half that is cut off.
+    const s = createSurfels(3);
+    s.position.set([0, -0.002, 0, 0, 1, 0, 0.005, 0.05, 0]);
+    s.normal.set([0, 1, 0, 0, -1, 0, 0, -1, 0]);
+    s.radius.set([0.01, 0.2, 0.004]);
+    s.color.set([0, 0, 0, 1, 1, 1, 1, 1, 1]);
+    const mask = Uint8Array.from([0, 1, 1]);
+    const rims = new Float32Array(12).fill(Infinity);
+    rims.set([1, 0, 0, 0], 4);
+    const bright = brightSet(s, mask, rims);
+    const bvh = new DiskBvh(buildDiskBvh(s.position, s.normal, s.radius, 3, rims));
+    bvh.frontOnly = true;
+    const brightBvh = new DiskBvh(bright.bvh);
+    brightBvh.frontOnly = true;
+    const dim = new Float32Array(9);
+    const lit = new Float32Array(9);
+    gatherCaptured(s, bvh, bright, brightBvh, { rays: 8, brightSamples: 20000 }, 0, 1, dim, lit);
+    // Half of a disk of radius a at height h straight above: π a² / (a² + h²) / 2. The
+    // small one, of area A at distance d: A cos² / d².
+    const far = (Math.PI * 0.04) / 1.04 / 2;
+    const d2 = 0.05 ** 2 + 0.005 ** 2;
+    const near = (Math.PI * 0.004 ** 2 * (0.05 ** 2 / d2)) / d2;
+    expect(lit[1]).toBeGreaterThan(0.95 * (far + near));
+    expect(lit[1]).toBeLessThan(1.05 * (far + near));
+    expect(dim[1]).toBe(0);
   });
 });
 

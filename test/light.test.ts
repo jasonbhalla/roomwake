@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { surfelAreas, surfelRims } from '../src/light/area.ts';
+import { surfelAreas } from '../src/light/area.ts';
+import { surfelRims } from '../src/light/rims.ts';
 import { smoothOverSurface } from '../src/light/smooth.ts';
 import { createSurfels } from '../src/scan/room.ts';
 import { solid } from '../src/scene/material.ts';
@@ -84,50 +85,126 @@ describe('surfel areas of mixed and stacked surfaces', () => {
 });
 
 describe('surfel rims', () => {
-  it('finds where a surface ends under the disks that hang over its edge', () => {
+  // A square plate of side 1, as surfels.
+  function plate(spacing: number) {
     const scene = new Scene('plate');
     scene.room.part(plane(1, 1), solid('plate', [0.5, 0.5, 0.5]));
-    const spacing = 0.03;
     const samples = sampleSurfaces(flatten(scene), { spacing, seed: 3 });
     const s = createSurfels(samples.count);
     s.position.set(samples.position);
     s.normal.set(samples.normal);
     s.radius.set(samples.radius);
-    const rims = surfelRims(s);
+    return s;
+  }
+
+  it('finds where a surface ends under the disks that hang over its edge', () => {
+    const s = plate(0.03);
+    const second = new Float32Array(s.count * 4).fill(Infinity);
+    const rims = surfelRims(s, 0, s.count, { second });
     const r = s.radius[0];
     let inside = 0;
     let atEdge = 0;
-    let found = 0;
     let beyond = 0;
+    let corners = 0;
     for (let i = 0; i < s.count; i++) {
       const x = s.position[i * 3];
       const z = s.position[i * 3 + 2];
       const toEdge = 0.5 - Math.max(Math.abs(x), Math.abs(z));
-      if (toEdge > 2.5 * r) {
-        // Well inside the plate: no rim.
+      const toOther = 0.5 - Math.min(Math.abs(x), Math.abs(z));
+      if (toEdge > 1.3 * r) {
+        // Further from every edge than a disk reaches: nothing to cut.
         inside++;
         expect(rims[i * 4 + 3]).toBe(Infinity);
-      } else if (toEdge < 0.4 * r && 0.5 - Math.min(Math.abs(x), Math.abs(z)) > 3 * r) {
-        // Close to one edge, away from the corners.
+        expect(second[i * 4 + 3]).toBe(Infinity);
+      } else if (toEdge < 0.8 * r && toOther > 3 * r) {
+        // The disk hangs over one edge, away from the corners.
         atEdge++;
-        if (rims[i * 4 + 3] === Infinity) continue;
-        found++;
+        expect(rims[i * 4 + 3]).toBeLessThan(r);
         // The vector points out over the nearest edge.
         const out = Math.abs(x) > Math.abs(z) ? [Math.sign(x), 0, 0] : [0, 0, Math.sign(z)];
         const dot = rims[i * 4] * out[0] + rims[i * 4 + 1] * out[1] + rims[i * 4 + 2] * out[2];
-        expect(dot).toBeGreaterThan(0.8);
-        // The rim is never put inside the plate: no real surface is cut away.
+        expect(dot).toBeGreaterThan(0.95);
+        // The rim lies within a quarter of a radius of the true edge.
         const past = (rims[i * 4 + 3] - toEdge) / r;
-        expect(past).toBeGreaterThan(-0.1);
+        expect(Math.abs(past)).toBeLessThan(0.25);
         beyond += past;
+        // A second cut, if there is one, is along the same edge.
+        if (second[i * 4 + 3] !== Infinity) {
+          const same =
+            second[i * 4] * out[0] + second[i * 4 + 1] * out[1] + second[i * 4 + 2] * out[2];
+          expect(same).toBeGreaterThan(0.8);
+        }
+      } else if (toEdge < 0.8 * r && toOther < 0.8 * r) {
+        // At a corner the disk is cut along both edges.
+        corners++;
+        expect(rims[i * 4 + 3]).toBeLessThan(r);
+        expect(second[i * 4 + 3]).toBeLessThan(r);
+        const across =
+          rims[i * 4] * second[i * 4] +
+          rims[i * 4 + 1] * second[i * 4 + 1] +
+          rims[i * 4 + 2] * second[i * 4 + 2];
+        // The two cuts run along the two edges: well apart, if not exactly square.
+        expect(Math.abs(across)).toBeLessThan(0.5);
       }
     }
-    expect(inside).toBeGreaterThan(100);
-    expect(atEdge).toBeGreaterThan(20);
-    expect(found).toBeGreaterThan(0.7 * atEdge);
-    // It errs on the side of leaving too much: on average the rim lies about half a
-    // radius past the true edge, where the disks reach a whole radius past it.
-    expect(beyond / found).toBeLessThan(0.7);
+    expect(inside).toBeGreaterThan(400);
+    expect(atEdge).toBeGreaterThan(50);
+    expect(corners).toBeGreaterThan(2);
+    // On average it lies a little past the true edge, so that no surface is cut away.
+    expect(beyond / atEdge).toBeGreaterThan(0);
+    expect(beyond / atEdge).toBeLessThan(0.15);
+  });
+
+  it('ends a labelled surface where its label ends, and leaves the rest whole', () => {
+    // The middle of the plate is labelled, as the floor under a chest would be.
+    const s = plate(0.012);
+    const r = s.radius[0];
+    const group = new Uint8Array(s.count);
+    const within = (i: number) =>
+      0.2 - Math.max(Math.abs(s.position[i * 3]), Math.abs(s.position[i * 3 + 2]));
+    for (let i = 0; i < s.count; i++) if (within(i) > 0) group[i] = 2;
+    const rims = surfelRims(s, 0, s.count, { group });
+    let labelled = 0;
+    let open = 0;
+    for (let i = 0; i < s.count; i++) {
+      const x = s.position[i * 3];
+      const z = s.position[i * 3 + 2];
+      const inner = within(i);
+      const toCorner = 0.2 - Math.min(Math.abs(x), Math.abs(z));
+      if (inner > 0 && inner < 0.6 * r && toCorner > 3 * r) {
+        labelled++;
+        // (Where a label ends is known only to within the spacing of the surfels.)
+        expect(Math.abs(rims[i * 4 + 3] - inner)).toBeLessThan(0.5 * r);
+      } else if (inner < 0 && 0.5 - Math.max(Math.abs(x), Math.abs(z)) > 1.3 * r) {
+        // Unlabelled surfels just outside take no notice.
+        open++;
+        expect(rims[i * 4 + 3]).toBe(Infinity);
+      }
+    }
+    expect(labelled).toBeGreaterThan(30);
+    expect(open).toBeGreaterThan(1000);
+  });
+
+  it('takes a single row of surfels for a strip about as wide as they are apart', () => {
+    // Ten surfels in a line, 1 cm apart, with disks of 3 cm: an edge seen as one row.
+    const n = 10;
+    const s = createSurfels(n);
+    for (let i = 0; i < n; i++) {
+      s.position.set([i * 0.01, 0, 0.0004 * (i % 3)], i * 3);
+      s.normal.set([0, 1, 0], i * 3);
+      s.radius[i] = 0.03;
+    }
+    const second = new Float32Array(n * 4).fill(Infinity);
+    const rims = surfelRims(s, 0, n, { second });
+    for (let i = 2; i < n - 2; i++) {
+      // Cut on both sides, across the row, and never down to nothing.
+      expect(Math.abs(rims[i * 4 + 2])).toBeGreaterThan(0.9);
+      expect(Math.abs(second[i * 4 + 2])).toBeGreaterThan(0.9);
+      expect(rims[i * 4 + 2] * second[i * 4 + 2]).toBeLessThan(0);
+      const width = rims[i * 4 + 3] + second[i * 4 + 3];
+      expect(width).toBeGreaterThan(0.0079);
+      expect(width).toBeLessThan(0.012);
+    }
   });
 });
 

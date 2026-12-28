@@ -30,6 +30,8 @@ layout(location = 4) in vec4 aAlbedo;
 layout(location = 5) in vec4 aEmission;
 layout(location = 6) in uvec2 aIds;
 layout(location = 7) in uvec4 aPatch;
+layout(location = 8) in vec4 aRim;    // xyz: across the rim of the surface, in its plane; w: distance to the rim / radius
+layout(location = 9) in vec4 aRim2;   // a second rim, for corners and narrow strips
 
 uniform sampler2D uObjects;   // 4 texels per object: three rows of the object-to-world matrix
 uniform mat4 uView;
@@ -38,8 +40,11 @@ uniform vec3 uEye;
 uniform float uCullBack;      // 1: skip surfels facing away from uEye
 uniform float uDepthPush;     // metres to push the surfel away from the eye, per unit radius
 uniform float uRadiusScale;
+uniform float uRimSlack;      // how much further out than the rim a disk is cut, in radii
 
 out vec2 vUv;
+flat out vec3 vRim;           // the rim in the disk's own coordinates: past it where dot(vUv, xy) > z
+flat out vec3 vRim2;
 
 vec3 octDecode(vec2 e) {
   vec3 v = vec3(e, 1.0 - abs(e.x) - abs(e.y));
@@ -85,6 +90,10 @@ void main() {
   view.xyz *= 1.0 + uDepthPush * radius / max(-view.z, 1e-3);
   gl_Position = uProj * view;
   vUv = aCorner;
+  vec3 rim = vec3(dot(r0.xyz, aRim.xyz), dot(r1.xyz, aRim.xyz), dot(r2.xyz, aRim.xyz));
+  vRim = vec3(dot(rim, t), dot(rim, b), aRim.w / uRadiusScale + uRimSlack);
+  rim = vec3(dot(r0.xyz, aRim2.xyz), dot(r1.xyz, aRim2.xyz), dot(r2.xyz, aRim2.xyz));
+  vRim2 = vec3(dot(rim, t), dot(rim, b), aRim2.w / uRadiusScale + uRimSlack);
 
 #ifdef PASS_ACCUM
   vec3 albedo = aAlbedo.rgb * aAlbedo.rgb;                       // stored with a square-root curve
@@ -109,8 +118,10 @@ export const surfelDepthVertex = HEADER + SURFEL_VERTEX;
 
 export const surfelDepthFragment = `${HEADER}
 in vec2 vUv;
+flat in vec3 vRim;
+flat in vec3 vRim2;
 void main() {
-  if (dot(vUv, vUv) > 1.0) discard;
+  if (dot(vUv, vUv) > 1.0 || dot(vUv, vRim.xy) > vRim.z || dot(vUv, vRim2.xy) > vRim2.z) discard;
 }
 `;
 
@@ -118,6 +129,8 @@ export const surfelAccumVertex = `${HEADER}#define PASS_ACCUM\n${SURFEL_VERTEX}`
 
 export const surfelAccumFragment = `${HEADER}
 in vec2 vUv;
+flat in vec3 vRim;
+flat in vec3 vRim2;
 in vec3 vAlbedo;
 in vec3 vNormal;
 in vec3 vLight;
@@ -127,7 +140,7 @@ layout(location = 1) out vec4 oNormalDepth;
 layout(location = 2) out vec4 oLight;
 void main() {
   float d2 = dot(vUv, vUv);
-  if (d2 > 1.0) discard;
+  if (d2 > 1.0 || dot(vUv, vRim.xy) > vRim.z || dot(vUv, vRim2.xy) > vRim2.z) discard;
   float w = exp(-2.5 * d2);
   oAlbedo = vec4(vAlbedo * w, w);
   oNormalDepth = vec4(vNormal * w, vDepth * w);

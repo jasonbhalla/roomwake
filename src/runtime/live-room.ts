@@ -5,8 +5,10 @@
  * and offers the handful of verbs a person or a program needs: look, pick, grab, carry,
  * let go, switch a light, reset.
  */
+
 import { LightTransport } from '../light/light-transport.ts';
 import { buildPatches, type Patches } from '../light/patches.ts';
+import type { RimsJob } from '../light/rims-worker.ts';
 import type { Quat, Vec3 } from '../math/vec.ts';
 import { Physics, type RayHit } from '../physics/physics.ts';
 import { Renderer, type RendererOptions } from '../render/renderer.ts';
@@ -16,6 +18,11 @@ import { OrbitCamera } from './camera.ts';
 export interface LiveRoomOptions {
   /** Compute and show bounced light. On by default. */
   bounce?: boolean;
+  /**
+   * Cut surfel disks off where their surfaces end, so that they do not hang over edges. On
+   * by default; worked out in the background, so it takes effect a moment after loading.
+   */
+  rims?: boolean;
   renderer?: RendererOptions;
 }
 
@@ -63,6 +70,7 @@ export class LiveRoom {
   private running = false;
   private last = 0;
   private readonly listeners = new Map<LiveRoomEvent, Set<() => void>>();
+  private rimsWorker: Worker | null = null;
 
   /** Builds everything a room needs to run. Resolves when the first frame can be drawn. */
   static async create(
@@ -86,6 +94,7 @@ export class LiveRoom {
     this.renderer = new Renderer(canvas, opts.renderer);
     this.patches = opts.bounce === false ? null : buildPatches(room);
     this.renderer.setRoom(room, this.patches);
+    if (opts.rims !== false) this.findRims();
     this.transport = this.patches ? new LightTransport(room, this.patches, this.renderer) : null;
     if (this.transport) {
       this.transport.onProgress = () => this.emit('transport');
@@ -344,8 +353,34 @@ export class LiveRoom {
     return () => set.delete(listener);
   }
 
+  /** Finds the rims of the room's surfaces in a worker and hands them to the renderer. */
+  private findRims(): void {
+    const s = this.room.surfels;
+    const worker = new Worker(new URL('../light/rims-worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    this.rimsWorker = worker;
+    worker.onmessage = (event: MessageEvent<Int8Array>) => {
+      this.renderer.setRims(event.data);
+      worker.terminate();
+      this.rimsWorker = null;
+    };
+    const job: RimsJob = {
+      count: s.count,
+      position: s.position,
+      normal: s.normal,
+      radius: s.radius,
+      runs: this.room.objects.map((o) => [o.first, o.count]),
+    };
+    // Covered surfaces (the wall behind a picture) end where their cover ends.
+    const patches = this.patches;
+    if (patches) job.group = Uint8Array.from(patches.member, (p) => patches.covered[p]);
+    worker.postMessage(job);
+  }
+
   dispose(): void {
     this.stop();
+    this.rimsWorker?.terminate();
     this.transport?.dispose();
     this.physics.dispose();
   }

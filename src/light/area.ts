@@ -17,6 +17,8 @@
  * surfels. How much is read from where the neighbours lie: in the middle of a surface they
  * are spread evenly around the surfel, at a rim they are all to one side. The distance from
  * the surfel to the centre of its neighbours tells what share of the disk is on the surface.
+ *
+ * Where exactly a surface ends is found in `rims.ts`.
  */
 import type { Surfels } from '../scan/room.ts';
 
@@ -57,58 +59,18 @@ export function surfelAreas(
 }
 
 /**
- * Where each surfel's disk hangs over the rim of its surface.
- *
- * A disk is wider than the piece of surface it stands for, so at a rim (the edge of a
- * table, the lip of a lampshade) it reaches past the surface by up to its radius. Seen
- * from across the room that is harmless. For light that squeezes past an edge it is not:
- * every opening looks narrower than it is. This finds, for surfels near a rim, the straight
- * line along which the surface ends, so that the overhang can be cut off.
- *
- * Returns four numbers per surfel: a unit vector in the surfel's plane that points out
- * over the rim, and the distance from the surfel's centre to the rim along it. Points p of
- * the disk with (p − centre) · vector > distance are past the rim. Surfels with no rim
- * inside their disk get distance = Infinity.
- */
-export function surfelRims(
-  s: Surfels,
-  first = 0,
-  count = s.count,
-  opts: { reach?: number; margin?: number } = {},
-  out: Float32Array = new Float32Array(s.count * 4).fill(Infinity),
-): Float32Array {
-  const reach = opts.reach ?? 3;
-  // The rim is put a little further out than estimated, so that chance does not open gaps.
-  const margin = opts.margin ?? 0.15;
-  neighbourhoods(s, first, count, reach, {}, (i, n, shift, R, ox, oy, oz) => {
-    const r = s.radius[i];
-    const edge = lookup(EDGE, shift) * R + margin * r;
-    const length = Math.hypot(ox, oy, oz);
-    if (n < 6 || edge >= r || length === 0) {
-      out[i * 4 + 3] = Infinity;
-      return;
-    }
-    // The neighbours' centre lies inward; the rim is the other way.
-    out[i * 4] = -ox / length;
-    out[i * 4 + 1] = -oy / length;
-    out[i * 4 + 2] = -oz / length;
-    out[i * 4 + 3] = Math.max(0, edge);
-  });
-  return out;
-}
-
-/**
  * Visits every surfel of the run with what its neighbours of the same surface within
  * `reach` radii say: how many there are (itself included), how far their centre lies from
  * the surfel within the surface as a share of the search radius R (with what chance alone
- * gives taken off), R, and the offset to that centre.
+ * gives taken off), R, and the offset to that centre. With `near`, the neighbours
+ * themselves are listed too (the surfel included), as many as fit.
  */
-function neighbourhoods(
+export function neighbourhoods(
   s: Surfels,
   first: number,
   count: number,
   reach: number,
-  opts: { sheet?: number; group?: Uint8Array },
+  opts: { sheet?: number; group?: Uint8Array; near?: { index: Int32Array; n: number } },
   visit: (
     i: number,
     n: number,
@@ -131,6 +93,7 @@ function neighbourhoods(
   const N = s.normal;
   const sheet = opts.sheet ?? 0.08;
   const group = opts.group;
+  const near = opts.near;
 
   // Hash grid: surfels of the run sorted by cell.
   const keyOf = (x: number, y: number, z: number) =>
@@ -173,6 +136,7 @@ function neighbourhoods(
     let sx = 0;
     let sy = 0;
     let sz = 0;
+    if (near) near.n = 0;
     for (let dx = -span; dx <= span; dx++) {
       for (let dy = -span; dy <= span; dy++) {
         for (let dz = -span; dz <= span; dz++) {
@@ -198,6 +162,7 @@ function neighbourhoods(
             )
               continue;
             n++;
+            if (near && near.n < near.index.length) near.index[near.n++] = j;
             sizes += s.radius[j] * s.radius[j];
             sx += ex;
             sy += ey;

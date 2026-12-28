@@ -85,7 +85,7 @@ describe('disk BVH', () => {
   });
 
   // Two disks above the origin: the lower shows it its back, the upper its front.
-  function stack(clip?: Float32Array) {
+  function stack(clip?: Float32Array, clip2?: Float32Array) {
     const n = 40;
     const centre = new Float32Array(n * 3);
     const normal = new Float32Array(n * 3);
@@ -99,7 +99,7 @@ describe('disk BVH', () => {
       normal.set([1, 0, 0], i * 3);
       radius[i] = 0.1;
     }
-    return new DiskBvh(buildDiskBvh(centre, normal, radius, n, clip));
+    return new DiskBvh(buildDiskBvh(centre, normal, radius, n, clip, clip2));
   }
 
   it('finds the nearest disk and which side of it the ray met', () => {
@@ -129,6 +129,23 @@ describe('disk BVH', () => {
     expect(bvh.prim).toBe(1);
     expect(bvh.closest(-0.4, 0, 0, 0, 1, 0, 0, 5)).toBe(true);
     expect(bvh.prim).toBe(0);
+  });
+
+  it('cuts a disk off along two lines at once', () => {
+    // The lower disk ends at x = 0.1 and at z = 0.2: a corner.
+    const clip = new Float32Array(40 * 4).fill(Infinity);
+    const clip2 = new Float32Array(40 * 4).fill(Infinity);
+    clip.set([1, 0, 0, 0.1]);
+    clip2.set([0, 0, 1, 0.2]);
+    const bvh = stack(clip, clip2);
+    expect(bvh.closest(0.05, 0, 0.1, 0, 1, 0, 0, 5)).toBe(true);
+    expect(bvh.prim).toBe(0);
+    expect(bvh.closest(0.05, 0, 0.22, 0, 1, 0, 0, 5)).toBe(true);
+    expect(bvh.prim).toBe(1);
+    expect(bvh.closest(0.2, 0, 0.1, 0, 1, 0, 0, 5)).toBe(true);
+    expect(bvh.prim).toBe(1);
+    expect(bvh.occluded(0.05, 0, 0.22, 0, 1, 0, 0, 1.5)).toBe(false);
+    expect(bvh.occluded(0.05, 0, 0.1, 0, 1, 0, 0, 1.5)).toBe(true);
   });
 
   it('gives the density of directions aimed at disks: chance · t² / (area · cos)', () => {

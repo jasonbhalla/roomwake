@@ -431,8 +431,9 @@ export interface DiskBvhData extends BvhArrays {
   /** Per disk in tree order: centre xyz, normal xyz, radius squared. */
   disks: Float32Array;
   /**
-   * Optional, per disk in tree order: a vector in the disk's plane and a distance. The
-   * part of the disk where (p − centre) · vector > distance is cut off (see `surfelRims`).
+   * Optional, per disk in tree order, twice: a vector in the disk's plane and a distance.
+   * The part of the disk where (p − centre) · vector > distance is cut off (see
+   * `surfelRims`, which finds up to two such lines per surfel).
    */
   clip?: Float32Array;
 }
@@ -446,6 +447,7 @@ export function buildDiskBvh(
   radius: Float32Array,
   n: number,
   clip?: Float32Array,
+  clip2?: Float32Array,
 ): DiskBvhData {
   const pb = new Float32Array(n * 6);
   for (let i = 0; i < n; i++) {
@@ -471,8 +473,12 @@ export function buildDiskBvh(
     disks[o + 6] = radius[i] * radius[i];
   }
   if (!clip) return { ...bvh, disks };
-  const cut = new Float32Array(n * 4);
-  for (let k = 0; k < n; k++) cut.set(clip.subarray(bvh.order[k] * 4, bvh.order[k] * 4 + 4), k * 4);
+  const cut = new Float32Array(n * 8).fill(Infinity);
+  for (let k = 0; k < n; k++) {
+    const i = bvh.order[k];
+    cut.set(clip.subarray(i * 4, i * 4 + 4), k * 8);
+    if (clip2) cut.set(clip2.subarray(i * 4, i * 4 + 4), k * 8 + 4);
+  }
   return { ...bvh, disks, clip: cut };
 }
 
@@ -565,7 +571,8 @@ export class DiskBvh {
         if (hx * hx + hy * hy + hz * hz > disks[o + 6]) continue;
         if (
           clip &&
-          hx * clip[k * 4] + hy * clip[k * 4 + 1] + hz * clip[k * 4 + 2] > clip[k * 4 + 3]
+          (hx * clip[k * 8] + hy * clip[k * 8 + 1] + hz * clip[k * 8 + 2] > clip[k * 8 + 3] ||
+            hx * clip[k * 8 + 4] + hy * clip[k * 8 + 5] + hz * clip[k * 8 + 6] > clip[k * 8 + 7])
         )
           continue;
         best = t;
@@ -651,7 +658,8 @@ export class DiskBvh {
         if (hx * hx + hy * hy + hz * hz > r2) continue;
         if (
           clip &&
-          hx * clip[k * 4] + hy * clip[k * 4 + 1] + hz * clip[k * 4 + 2] > clip[k * 4 + 3]
+          (hx * clip[k * 8] + hy * clip[k * 8 + 1] + hz * clip[k * 8 + 2] > clip[k * 8 + 3] ||
+            hx * clip[k * 8 + 4] + hy * clip[k * 8 + 5] + hz * clip[k * 8 + 6] > clip[k * 8 + 7])
         )
           continue;
         density += (chance[order[k]] * t * t) / (Math.PI * r2 * -denom);
@@ -723,7 +731,8 @@ export class DiskBvh {
         if (hx * hx + hy * hy + hz * hz > disks[o + 6]) continue;
         if (
           clip &&
-          hx * clip[k * 4] + hy * clip[k * 4 + 1] + hz * clip[k * 4 + 2] > clip[k * 4 + 3]
+          (hx * clip[k * 8] + hy * clip[k * 8 + 1] + hz * clip[k * 8 + 2] > clip[k * 8 + 3] ||
+            hx * clip[k * 8 + 4] + hy * clip[k * 8 + 5] + hz * clip[k * 8 + 6] > clip[k * 8 + 7])
         )
           continue;
         return true;

@@ -34,6 +34,12 @@ import {
 } from './shaders.ts';
 
 const STRIDE = 44;
+/**
+ * In the picture a disk is cut a little past the rim of its surface (in radii), so that no
+ * crack shows where two surfaces meet. Shadow maps cut at the rim itself: there it is the
+ * width of the opening that counts.
+ */
+const RIM_SLACK = 0.12;
 const CHUNK = 4096;
 
 export interface View {
@@ -109,6 +115,9 @@ export class Renderer {
   private room: Room | null = null;
   private chunks: Chunk[] = [];
   private instanceBuffer: WebGLBuffer | null = null;
+  private rimBuffer: WebGLBuffer | null = null;
+  /** The surfel drawn at each place of the buffers. */
+  private order = new Uint32Array(0);
   private cornerBuffer: WebGLBuffer;
   private objectTexture: WebGLTexture | null = null;
   private objectMatrices = new Float32Array(0);
@@ -341,6 +350,15 @@ export class Renderer {
       }
     }
 
+    // Rims come later (`setRims`); until then no disk is cut.
+    this.order = order;
+    const noRims = new Int8Array(n * 8);
+    for (let k = 0; k < n * 2; k++) noRims[k * 4 + 3] = 127;
+    if (this.rimBuffer) gl.deleteBuffer(this.rimBuffer);
+    this.rimBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.rimBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, noRims, gl.STATIC_DRAW);
+
     if (this.instanceBuffer) gl.deleteBuffer(this.instanceBuffer);
     for (const c of this.chunks) gl.deleteVertexArray(c.vao);
     this.instanceBuffer = gl.createBuffer();
@@ -378,6 +396,15 @@ export class Renderer {
       gl.enableVertexAttribArray(7);
       gl.vertexAttribIPointer(7, 4, gl.UNSIGNED_SHORT, STRIDE, base + 36);
       gl.vertexAttribDivisor(7, 1);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.rimBuffer);
+      for (const [index, offset] of [
+        [8, 0],
+        [9, 4],
+      ]) {
+        gl.enableVertexAttribArray(index);
+        gl.vertexAttribPointer(index, 4, gl.BYTE, true, 8, first * 8 + offset);
+        gl.vertexAttribDivisor(index, 1);
+      }
 
       // Bounding sphere around the chunk, in the object's frame.
       let cx = 0;
@@ -430,6 +457,29 @@ export class Renderer {
     this.lightCount = this.lightEmitter.length;
     this.setupShadows(this.lightCount);
     this.setupPatches(patches);
+    this.shadowsDirty = true;
+  }
+
+  /**
+   * Cuts every disk off where its surface ends, in the picture and in the shadow maps, so
+   * that disks do not hang over edges and narrow the openings light passes through. `rims`
+   * holds eight signed bytes per surfel as `packRims` makes them; null cuts nothing.
+   */
+  setRims(rims: Int8Array | null): void {
+    const gl = this.gl;
+    const n = this.order.length;
+    if (!this.rimBuffer || (rims && rims.length !== n * 8)) return;
+    const data = new Int8Array(n * 8);
+    for (let k = 0; k < n; k++) {
+      if (rims) {
+        data.set(rims.subarray(this.order[k] * 8, this.order[k] * 8 + 8), k * 8);
+      } else {
+        data[k * 8 + 3] = 127;
+        data[k * 8 + 7] = 127;
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.rimBuffer);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
     this.shadowsDirty = true;
   }
 
@@ -777,6 +827,7 @@ export class Renderer {
     const prog = this.depthProgram.use();
     prog.tex('uObjects', 0, this.objectTexture);
     prog.m4('uProj', proj).f('uCullBack', 0).f('uDepthPush', 0).f('uRadiusScale', 1);
+    prog.f('uRimSlack', 0);
 
     // Face axes: [u, v, forward], matching the lookup in the shader.
     const faces: [Vec3, Vec3, Vec3][] = [
@@ -1001,6 +1052,7 @@ export class Renderer {
     prog.tex('uObjects', 0, this.objectTexture);
     prog.m4('uView', v.view).m4('uProj', v.proj).v3('uEye', v.eye[0], v.eye[1], v.eye[2]);
     prog.f('uCullBack', 1).f('uDepthPush', this.blendDepth).f('uRadiusScale', 1);
+    prog.f('uRimSlack', RIM_SLACK);
     this.stats.surfelsDrawn = this.drawChunks(prog, planes, 1);
 
     // 2. Blend the attributes of everything within the pushed-back depth.
@@ -1017,6 +1069,7 @@ export class Renderer {
     gl.uniform3fv(prog.loc('uEmitterPower'), this.emitterPower);
     prog.m4('uView', v.view).m4('uProj', v.proj).v3('uEye', v.eye[0], v.eye[1], v.eye[2]);
     prog.f('uCullBack', 1).f('uDepthPush', 0).f('uRadiusScale', 1).f('uWake', this.wake);
+    prog.f('uRimSlack', RIM_SLACK);
     this.drawChunks(prog, planes, 1);
     gl.bindVertexArray(null);
     gl.disable(gl.BLEND);
