@@ -18,7 +18,7 @@ A _woken room_ stores them apart. Each surfel also has its albedo, the object it
 
 The renderer ([`src/render`](../src/render)) is written directly on WebGL2. It draws every surfel as a small quad facing along its normal and blends overlapping surfels smoothly (**surface splatting**), in three passes:
 
-1. **Visibility.** All surfels are drawn into the depth buffer only, each pushed away from the camera by a little more than its radius. This records, per pixel, how far the nearest surface is, plus a tolerance.
+1. **Visibility.** All surfels are drawn into the depth buffer only, each pushed away from the camera by about half its radius. This records, per pixel, how far the nearest surface is, plus a tolerance. The tolerance is a trade: with too little, neighbouring surfels of one curved surface stop blending and show seams; with too much, a surface lying just behind shows through, such as the floor through a rug.
 2. **Accumulation.** All surfels are drawn again with additive blending and no depth writes. A surfel fragment passes the depth test only if it lies within the tolerance of the nearest surface, so surfaces behind are rejected. Each fragment adds its attributes (albedo, normal, position, light) multiplied by a Gaussian weight that falls off from the disk's centre, and adds the weight itself.
 3. **Resolve and light.** A full-screen pass divides the sums by the summed weight, giving a smooth surface with one albedo, normal and position per pixel, and lights it.
 
@@ -59,6 +59,20 @@ This runs on the GPU, with patches as texels and the matrix as a texture: one pa
 
 **When things move.** A lamp that moves or dims changes only `E_direct` and `emitted`: the matrix stays valid, and the bounced light follows at full frame rate. An object that moves changes the matrix: the rows and columns of its own patches are recomputed by the workers while it moves, and the rest of the matrix, where the object may now block or unblock light between other patches, is refreshed when it comes to rest.
 
+## Things that move
+
+Every object in a woken room is a rigid body ([`src/physics`](../src/physics)). The simulation is [Jolt Physics](https://github.com/jrouwe/JoltPhysics.js) compiled to WebAssembly, the one dependency Roomwake has at run time.
+
+**Shapes.** A room file gives each object a collision shape made of parts: convex hulls, and spheres for the parts that should roll (a ball, an apple). Each part has a density, so a floor lamp with an iron foot and a paper shade has its weight where a real one does and stands as firmly. Hulls with many points are thinned to at most 96 by keeping the points that reach farthest along evenly spread directions, which keeps the outline and drops what lies inside it. The walls, floor and built-in parts of the room are one static triangle mesh.
+
+**At rest until touched.** Bodies start asleep, so a room that has just been loaded is exactly the room that was captured, and costs nothing to simulate until something is disturbed. The simulation runs in fixed steps of 1/120 s, however long a frame takes. Small things use swept collision, so that a thrown pencil does not pass through a table top between two steps.
+
+**Hands.** A held object is not teleported to the pointer. The point where it was grabbed is driven towards the hand by setting the body's velocity, with a speed limit that falls with mass. Three things follow from that one choice: a carried object pushes whatever is in its way and never passes through it; a sofa lags behind the hand and slides where a mug follows at once; and an object let go keeps the velocity it had, which is all that throwing is. The hand moves in a horizontal plane at the height where it took hold, so dragging across the picture slides things across the room and not towards the eye; scrolling raises and lowers that plane.
+
+**Light follows.** After each step, every object that moved hands its new pose to the renderer. Its surfels are placed by that pose in the vertex shader, so moving a thing uploads sixteen numbers and no geometry. The shadow maps are redrawn with the surfels where they now are, which is why shadows follow in the same frame. Bounced light follows as described above: the moved object's own exchange with the room is recomputed while it moves, and the rest once everything has come to rest.
+
+**The test room is at rest when it is captured.** Before the test room is covered in surfels, the simulation is run on it until nothing moves, and the poses it settles into are the ones captured: pillows sink into the sofa, books lean on their neighbours. A test wakes every object of the settled room again and checks that nothing travels further than a few millimetres.
+
 ## Scan and woken room, side by side
 
 The renderer has one number, `wake`, from 0 to 1. At 0 every surfel shows the colour it was captured with: the room exactly as scanned, light baked in. At 1 the captured colour is ignored and the surfel shows its albedo under the live lights. In between the two are mixed, which makes the comparison between the scan and the live room a direct one.
@@ -73,7 +87,9 @@ Checking a system like this against real scans alone is hard, because for a real
 
 The path tracer is independent of the live renderer: different code, a different method (Monte Carlo over ray paths, not patches and shadow maps), run on the CPU. Where the live picture at `wake = 1` matches the path-traced capture at `wake = 0`, two unrelated computations agree.
 
-The room file also keeps the true albedo, objects and lamps. Today the live renderer uses those directly.
+The room file also keeps the true albedo, objects, collision shapes and lamps. Today the live room uses those directly.
+
+One way the test room is kinder than a scan: it has surfels everywhere, also under the sofa and on the back of the bookcase, where a camera never looks. Move the sofa in a real scan and there is a hole in the floor. Filling what was never seen is part of waking a scan.
 
 ## Waking a scan _(planned)_
 

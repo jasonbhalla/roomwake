@@ -2,7 +2,7 @@
 
 **Wake up your room.** Film your room and get a 3D scan where everything works: carry the lamp and the light and shadows follow, knock the mug off the desk, move the sofa.
 
-> **Status: early.** The light already works, on a built-in test room. Picking things up, real scans and headsets are next. This page says plainly what runs today and what does not.
+> **Status: early.** On the built-in test room you can already carry a lamp and watch the light and shadows follow, throw a ball at a tower of blocks, and push the furniture around. Real scans and headsets are next. This page says plainly what runs today and what does not.
 
 ## The idea
 
@@ -18,16 +18,19 @@ Roomwake turns a scan into a room that behaves like one:
 ## What works today
 
 - **A renderer for scanned rooms**, written for this project in WebGL2 with no engine underneath. A room is a cloud of surfels (small oriented disks, the same kind of data a Gaussian-splat scan holds) and is drawn by surface splatting.
-- **Lamps are live lights.** Every bulb casts soft shadows, redrawn each frame from the surfels themselves.
+- **Lamps are live lights.** Every bulb casts soft shadows, redrawn each frame from the surfels themselves. Click a lamp to switch it, or dim it from the panel.
 - **Bounced light is live too.** The glow a lamp throws on the ceiling, the colour a rug reflects onto a wall: Roomwake works out once how light travels between all parts of the room, then re-solves the bounces on the GPU every frame.
+- **Everything can be picked up.** All 136 things in the test room, from the sofa to the pencils, have weight and a shape. Drag one to carry it, let go while moving to throw it. Carry a lamp and its light, its shadows and its glow on the ceiling go with it.
 - **A switch between the scan and the woken room**: the colours as captured, or the same room lit live.
-- **A test room with known answers.** `npm run room` models a furnished study, covers it in surfels and lights it with a path tracer. It stands in for a scan, with the advantage that the true surface colours, objects and lamps are known, so every step can be checked against them.
+- **A test room with known answers.** `npm run room` models a furnished study, lets it settle under gravity, covers it in surfels and lights it with a path tracer. It stands in for a scan, with the advantage that the true surface colours, objects and lamps are known, so every step can be checked against them.
 
 ## What does not work yet
 
-- **Moving things by hand.** Physics and grabbing are being built now.
-- **Waking a scan by itself.** The test room's file still carries its true surface colours, objects and lamps from the generator. Recovering them from the captured colours alone is the centre of the project and is not built yet.
-- **Real scans**, **headsets**, and the **programming interface**.
+- **Waking a scan by itself.** The test room's file still carries its true surface colours, objects, collision shapes and lamps from the generator. Recovering them from the captured colours alone is the centre of the project and is not built yet.
+- **Real scans.** No importer yet. A real scan also has holes where the camera never looked (under the sofa, behind the bookcase), which the test room does not.
+- **Headsets**, and the **programming interface**: there is a page global for scripts (see [AGENTS.md](AGENTS.md)) but no stable API, command-line tool or MCP server yet.
+
+Known limits of what is there: bounced light takes a moment to catch up with a thing that is moving; surfaces are matte only (no mirrors, no gloss); the bounced light needs about 60 MB of GPU memory and has not been tried on phones yet.
 
 ## Try it
 
@@ -37,11 +40,21 @@ You need [Node.js](https://nodejs.org) 22.18 or newer and a browser with WebGL2.
 git clone https://github.com/jasonbhalla/roomwake.git
 cd roomwake
 npm install
-npm run room   # builds the test room, about 15 seconds
-npm run dev    # then open http://localhost:4100/?wake=1
+npm run room   # builds the test room: about 15 seconds, or `npm run room -- --quality good` for a finer one
+npm run dev    # then open http://localhost:4100/
 ```
 
-Drag to look around, scroll to zoom. `?wake=0` shows the room as captured, `?wake=1` the room lit live.
+| To               | Mouse                               | Touch                        |
+| ---------------- | ----------------------------------- | ---------------------------- |
+| Carry a thing    | Drag it                             | Drag it                      |
+| Throw it         | Let go while moving                 | Let go while moving          |
+| Lift or lower it | Scroll while carrying               | Second finger up or down     |
+| Turn it          | `Q` and `E` while carrying          |                              |
+| Switch a lamp    | Click it                            | Tap it                       |
+| Look around      | Drag the background                 | Drag the background          |
+| Zoom, pan        | Scroll; drag with the second button | Pinch; drag with two fingers |
+
+**Scan** shows the room as captured, with the light baked in, the way scans are today: move the lamp there and its light stays behind. **Woken** shows the same room lit live.
 
 ## How it works
 
@@ -49,7 +62,7 @@ Drag to look around, scroll to zoom. `?wake=0` shows the room as captured, `?wak
 
 ## Roadmap
 
-1. **Hands on the test room**: carry a lamp, watch light and shadows follow, knock things over. _(light done; physics and grabbing in progress)_
+1. **Hands on the test room**: carry a lamp, watch light and shadows follow, knock things over. _(done)_
 2. **Wake a scan by itself**: recover surface colours, lamps, objects and collision shapes from captured colours alone, and measure the result against the test room's known answers.
 3. **Real scans**: import Gaussian-splat scans of real rooms.
 4. **Headsets**: WebXR, with your hands.
@@ -59,6 +72,10 @@ Drag to look around, scroll to zoom. `?wake=0` shows the room as captured, `?wak
 ## Contributing
 
 Contributions are welcome from the start: code, ideas, test scans, bug reports, and pointers to related work. The project is young, which means the interesting decisions are still open. [CONTRIBUTING.md](CONTRIBUTING.md) gets you building in a few minutes and lists where help is wanted.
+
+## Built on
+
+The renderer, the light transport, the path tracer and the room format are written for this project. The rigid-body simulation is [Jolt Physics](https://github.com/jrouwe/JoltPhysics) by Jorrit Rouwe, through its [WebAssembly build](https://github.com/jrouwe/JoltPhysics.js). [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) has the licences of what is bundled.
 
 ## License
 

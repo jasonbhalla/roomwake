@@ -31,7 +31,8 @@ npm run format  # fixes formatting and import order
 | `src/light`   | Patches and form factors: how light travels between parts of the room      |
 | `src/trace`   | Ray tracing on the CPU: BVHs and the path tracer that lights the test room |
 | `src/scene`   | Building test rooms: meshes, materials, surfel sampling                    |
-| `src/runtime` | Camera and, soon, interaction and physics                                  |
+| `src/physics` | Rigid bodies, picking and holding, on Jolt Physics                         |
+| `src/runtime` | `LiveRoom` (everything running together), mouse and touch, the camera      |
 | `demo`        | The demo page                                                              |
 | `scripts`     | Command-line scripts: build a room, take a screenshot                      |
 | `test`        | Tests                                                                      |
@@ -47,6 +48,7 @@ Open an issue to say what you would like to take on, or just send the pull reque
 - **Test rooms.** A second room made with the tools in `src/scene` (a kitchen, a workshop, a bedroom) widens what every change is tested against.
 - **Scans.** If you have a Gaussian-splat scan of a room that you are willing to share under a free licence, open an issue.
 - **Rendering.** Faster shadows, better splat filtering, support for weaker phones.
+- **Physics and hands.** How carrying feels: turning things, two-handed moves, snapping a lamp upright, sound on impact.
 - **Light transport.** Better patch layout, fewer rays for the same accuracy, glossy surfaces.
 - **Headsets.** If you own one, WebXR testing will need you.
 - **Docs.** If something in the docs did not make sense, the fix is welcome, and so is the question.
@@ -58,7 +60,7 @@ Issues labelled `good first issue` are small and self-contained.
 - Keep a pull request to one subject. Small ones are reviewed quickly.
 - Add or update a test when you change behaviour that can be tested without a GPU. Rendering changes should come with before and after screenshots (`node scripts/shot.ts` takes them).
 - Say in the description what you changed and how you checked it.
-- New dependencies need a licence that fits an MIT project, and a reason. The renderer and the light transport have none, on purpose.
+- New dependencies need a licence that fits an MIT project, and a reason. The renderer and the light transport have none, on purpose. Anything that ends up in the browser bundle is listed in `THIRD_PARTY_NOTICES.md`.
 
 ## Code style
 

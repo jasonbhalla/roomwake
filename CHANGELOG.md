@@ -12,4 +12,11 @@ Notable changes to Roomwake. The format follows [Keep a Changelog](https://keepa
 - A blend between the scan as captured and the room lit live.
 - The `.rwk` room file format.
 - A test room ("study") built procedurally and lit by a path tracer, with `npm run room`.
-- The demo page, a headless screenshot script, tests and continuous integration.
+- Physics for every object of a room (Jolt Physics): compound shapes of convex hulls and spheres, a density per part, bodies asleep until touched.
+- Hands: pick with a ray, carry, lift, turn, throw; lamps switch with a click. Mouse and touch.
+- `LiveRoom`, which ties renderer, physics, light transport and camera together, and `Controls` for pointer input.
+- Light follows moved objects: shadows in the same frame, bounced light recomputed for the moved object while it moves and for the whole room when it rests.
+- The test room is settled under gravity before it is captured.
+- Optional `friction`, `restitution`, `hullDensity` and `spheres` on objects in room files.
+- `npm run room` builds the quick draft room by default; `--quality good` and `final` are finer.
+- The demo page with a light panel, a headless screenshot script, tests and continuous integration.

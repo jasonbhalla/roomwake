@@ -10,7 +10,7 @@ npm run room      # builds the test room into demo/public/rooms/study.rwk (neede
 npm run check     # type check + lint + tests: run before every commit
 npm run format    # fix formatting and import order
 npm run build     # production build of the demo into dist/
-npm run dev       # demo at http://localhost:4100/  (?wake=1 for live light)
+npm run dev       # demo at http://localhost:4100/  (?wake=0 starts on the scan as captured, ?ui=0 hides the panel)
 ```
 
 Node 22.18 or newer. TypeScript sources run directly in Node (`node scripts/make-room.ts`); there is no compile step for scripts or tests.
@@ -21,10 +21,31 @@ The renderer needs a GPU, so tests cannot cover it. Take screenshots instead, wi
 
 ```bash
 npm run dev &
-node scripts/shot.ts --url "http://localhost:4100/?wake=1" --out out/shot.png --wait 8000
+node scripts/shot.ts --url "http://localhost:4100/" --out out/shot.png --wait 8000
 ```
 
-`--eval "<js>"` runs code in the page first. The page exposes `globalThis.roomwake` (`renderer`, `camera`, `room`, `patches`, `transport`) for this purpose. `renderer.debugView` selects what is drawn: 0 final image, 1 surface colour, 2 normals, 3 direct light, 4 bounced light. Look at the image you made before you report on a rendering change.
+`--eval "<js>"` runs code in the page before the picture is taken (it may be `async`), and `--after <ms>` waits again afterwards. Look at the image you made before you report on a rendering change.
+
+## Driving a room from a script
+
+The page exposes `globalThis.roomwake = { live, controls, room }`. `live` is a `LiveRoom` ([`src/runtime/live-room.ts`](src/runtime/live-room.ts)), and everything a person can do with the mouse a script can do through it:
+
+```js
+const { live, room } = roomwake;
+const lamp = room.objects.findIndex((o) => o.name === 'floor lamp');
+live.grabObject(lamp); // take hold (at a world point, or at the object's origin)
+live.moveHand([0.6, 0.05, 1.1]); // the hand goes there; the lamp follows over the next frames
+live.release(); // let go; it keeps its speed
+live.toggleLight(live.lightOf(lamp).index);
+live.setLight(0, 0.3); // dim light 0 to 30 %
+live.wake = 0; // show the scan as captured; 1 is the woken room
+live.place(lamp, [0, 0, 0]); // put an object somewhere, at rest
+live.reset(); // everything back as captured
+live.pick(640, 400); // what is under a point of the canvas: { object, point, normal, distance }
+live.physics.position(lamp); // also rotation, velocity, mass, setVelocity, push, moving
+```
+
+Movement takes time: after `moveHand`, wait (`await new Promise((r) => setTimeout(r, 2000))`) or poll `live.physics.moving` before you look. `live.renderer.debugView` selects what is drawn: `'final'`, `'albedo'`, `'normals'`, `'direct'` (light straight from the lamps) or `'indirect'` (bounced light). This page global is for testing and may change; a stable API is on the roadmap.
 
 ## Layout
 
@@ -34,7 +55,8 @@ node scripts/shot.ts --url "http://localhost:4100/?wake=1" --out out/shot.png --
 - `src/light` patches (`patches.ts`), form factors (`transport.ts`), worker pool (`light-transport.ts`)
 - `src/trace` BVHs (`bvh.ts`), path tracer (`irradiance.ts`), multi-threaded bake (`bake.ts`)
 - `src/scene` test-room construction: meshes, materials, sampling, `rooms/study.ts`
-- `src/runtime` camera, interaction
+- `src/physics` rigid bodies, ray picking, holding (`physics.ts`, on Jolt Physics)
+- `src/runtime` `LiveRoom` (renderer + physics + light + camera in one object), pointer `Controls`, the orbit camera
 - `demo` the demo page; `scripts` command-line tools; `test` Vitest tests
 
 ## Conventions that the tools do not enforce
@@ -43,7 +65,7 @@ node scripts/shot.ts --url "http://localhost:4100/?wake=1" --out out/shot.png --
 - Only erasable TypeScript: no enums, namespaces or constructor parameter properties.
 - Right-handed, +Y up, metres. Matrices are column-major `Float32Array(16)`. Quaternions are `[x, y, z, w]`.
 - Light units: a bulb of radiant intensity `I` gives irradiance `I / d²` at distance `d`; a diffuse surface of albedo `ρ` under irradiance `E` has radiance `ρ E / π`. Colours are linear RGB.
-- `src/render`, `src/light`, `src/scan` and `src/math` must run in the browser: no Node imports there. `src/scene/build.ts`, `src/trace/bake.ts` and `scripts/` are Node only.
+- `src/render`, `src/light`, `src/scan`, `src/math`, `src/physics` and `src/runtime` must run in the browser: no Node imports there. `src/physics` must also run in Node, where the tests and the room builder use it. `src/scene/build.ts`, `src/trace/bake.ts` and `scripts/` are Node only.
 - Code in `src/trace` and the workers shares data between threads as plain typed arrays; keep it that way.
 - Do not add a runtime dependency without a strong reason; state its licence in the pull request.
 
