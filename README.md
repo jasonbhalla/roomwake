@@ -25,7 +25,7 @@ The first steps, in order:
 
 ## Contributing
 
-It is too early for code contributions, but ideas, questions and pointers to related work are welcome in the issues.
+Contributions are welcome from the start: code, ideas, test scans, bug reports, and pointers to related work. The project is young, which means the interesting decisions are still open. Open an issue to say what you would like to work on or to ask where help is needed; a contributor guide arrives with the first code.
 
 ## License
 
