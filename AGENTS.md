@@ -28,6 +28,8 @@ node scripts/shot.ts --url "http://localhost:4100/" --out out/shot.png --wait 80
 
 `--eval "<js>"` runs code in the page before the picture is taken (it may be `async`), and `--after <ms>` waits again afterwards. Look at the image you made before you report on a rendering change.
 
+`node scripts/clip.ts` records an animated GIF the same way, stepping the room frame by frame (`--each "<js>"` runs before every frame with the time `t`). `node scripts/media.ts` remakes the pictures in the README; its header says which room files it needs.
+
 ## Driving a room from a script
 
 The page exposes `globalThis.roomwake = { live, controls, room }`. `live` is a `LiveRoom` ([`src/runtime/live-room.ts`](src/runtime/live-room.ts)), and everything a person can do with the mouse a script can do through it:

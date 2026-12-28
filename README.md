@@ -2,11 +2,15 @@
 
 **Wake up your room.** Film your room and get a 3D scan where everything works: carry the lamp and the light and shadows follow, knock the mug off the desk, move the sofa.
 
-> **Status: early.** On the built-in test room you can already carry a lamp and watch the light and shadows follow, throw a ball at a tower of blocks, and push the furniture around. Real scans and headsets are next. This page says plainly what runs today and what does not.
+![A furnished room seen from above. A floor lamp is picked up and carried across it; the light on the walls, the shadows and the glow on the ceiling move with the lamp.](docs/media/carry.gif)
+
+> **Status: early.** On the built-in test room you can already carry a lamp and watch the light and shadows follow, throw a ball at a tower of blocks, and push the furniture around. Real scans and headsets are next. This page says plainly what runs today and what does not. The room in the pictures is that test room, not a scan of a real one.
 
 ## The idea
 
 A 3D scan of a room today is a frozen picture. The light that was in the room when you filmed it is baked into every surface, and the whole room is one fused shell: you cannot pick up the mug, and if you could, its shadow would stay on the desk.
+
+![The same room twice, with the floor lamp carried to the middle. Left, as a scan: the wall where the lamp used to stand is still lit. Right, woken: the light has moved with the lamp.](docs/media/scan-and-woken.jpg)
 
 Roomwake turns a scan into a room that behaves like one:
 
@@ -23,6 +27,9 @@ Roomwake turns a scan into a room that behaves like one:
 - **Everything can be picked up.** All 136 things in the test room, from the sofa to the pencils, have weight and a shape. Drag one to carry it, let go while moving to throw it. Carry a lamp and its light, its shadows and its glow on the ceiling go with it.
 - **A switch between the scan and the woken room**: the colours as captured, or the same room lit live.
 - **Waking a scan, first stage: the light.** `npm run wake` takes a room as a scan holds it (where the surfaces are and what colour each had when captured, nothing else) and works out the light of the capture. It finds the lamps that the scan does not show, such as a bulb inside a shade, tells which surfaces glow, and takes the light out of the colours. On the test room it finds all three hidden bulbs within about a centimetre and gets the surface colours within 6% (median, on the surfaces that had light on them). Open the result in the demo and switch off lamps that were found from the captured colours alone. [The numbers, and where it falls short](docs/how-it-works.md#how-close-it-gets).
+
+  ![Left: the room as captured. Right: the same room after waking it from the captured colours alone, with two of the lamps that were found switched off; it is lit by the window, the desk lamp and the laptop screen.](docs/media/lamps-found.jpg)
+
 - **A test room with known answers.** `npm run room` models a furnished study, lets it settle under gravity, covers it in surfels and simulates the light in it with ray tracing, following every bounce until it is absorbed. It stands in for a scan, with the advantage that the true surface colours, objects and lamps are known, so every step can be checked against them.
 
 ## What does not work yet

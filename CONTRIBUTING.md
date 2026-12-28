@@ -35,7 +35,7 @@ npm run format  # fixes formatting and import order
 | `src/physics` | Rigid bodies, picking and holding, on Jolt Physics                              |
 | `src/runtime` | `LiveRoom` (everything running together), mouse and touch, the camera           |
 | `demo`        | The demo page                                                                   |
-| `scripts`     | Command-line scripts: build a room, wake it, take a screenshot                  |
+| `scripts`     | Command-line scripts: build a room, wake it, take a screenshot, record a clip   |
 | `test`        | Tests                                                                           |
 | `docs`        | How it works                                                                    |
 
