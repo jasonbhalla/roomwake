@@ -15,7 +15,7 @@ for (let i = 2; i < process.argv.length; i += 2)
 
 const rooms = { study };
 const name = (args.get('room') ?? 'study') as keyof typeof rooms;
-const quality = (args.get('quality') ?? 'good') as keyof typeof QUALITY;
+const quality = (args.get('quality') ?? 'draft') as keyof typeof QUALITY;
 if (!rooms[name])
   throw new Error(`Unknown room "${name}". Known rooms: ${Object.keys(rooms).join(', ')}`);
 if (!QUALITY[quality]) throw new Error(`Unknown quality "${quality}". Use draft, good or final.`);

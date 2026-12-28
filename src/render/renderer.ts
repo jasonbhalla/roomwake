@@ -81,6 +81,13 @@ export class Renderer {
   exposure = 1;
   background: Vec3 = [0.012, 0.013, 0.016];
   debugView: DebugView = 'final';
+  /**
+   * How far behind the nearest surface a surfel may lie and still be blended into the
+   * pixel, in surfel radii. Too small and neighbouring surfels of one curved surface stop
+   * blending (seams); too large and a surface just behind shows through (the floor
+   * through a rug).
+   */
+  blendDepth = 0.45;
   /** Power of each emitter as an rgb multiplier (1 = as captured, 0 = off). */
   emitterPower = new Float32Array(MAX_EMITTERS * 3).fill(1);
   /** Set when lights or objects moved, so that shadow maps are drawn again. */
@@ -909,7 +916,7 @@ export class Renderer {
     let prog = this.depthProgram.use();
     prog.tex('uObjects', 0, this.objectTexture);
     prog.m4('uView', v.view).m4('uProj', v.proj).v3('uEye', v.eye[0], v.eye[1], v.eye[2]);
-    prog.f('uCullBack', 1).f('uDepthPush', 1.2).f('uRadiusScale', 1);
+    prog.f('uCullBack', 1).f('uDepthPush', this.blendDepth).f('uRadiusScale', 1);
     this.stats.surfelsDrawn = this.drawChunks(prog, planes, 1);
 
     // 2. Blend the attributes of everything within the pushed-back depth.

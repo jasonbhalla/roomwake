@@ -5,16 +5,37 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Roomwake</title>
     <meta name="description" content="Roomwake: a 3D scan of a room where the light and the objects work." />
+    <meta name="theme-color" content="#08090b" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2311131a'/%3E%3Ccircle cx='16' cy='14' r='7' fill='%23ffd28a'/%3E%3Crect x='12' y='22' width='8' height='4' rx='1' fill='%23c9c4b8'/%3E%3C/svg%3E" />
-    <style>
-      html, body { margin: 0; height: 100%; background: #08090b; color: #e8e6e1; font: 14px/1.4 system-ui, sans-serif; overflow: hidden; }
-      canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
-      #status { position: fixed; left: 12px; bottom: 10px; opacity: 0.7; font-size: 12px; pointer-events: none; }
-    </style>
+    <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <canvas id="view"></canvas>
-    <div id="status">Loading…</div>
+    <canvas id="view" aria-label="The room. Drag things to move them, drag empty space to look around."></canvas>
+
+    <header id="brand">
+      <strong>Roomwake</strong>
+      <span id="room-name"></span>
+    </header>
+
+    <section id="panel" aria-label="Controls">
+      <fieldset class="segmented" aria-label="What to show">
+        <button id="show-scan" type="button" aria-pressed="false" title="The room as scanned: light and shadows are part of the picture">Scan</button>
+        <button id="show-woken" type="button" aria-pressed="true" title="The same room with live light and shadows">Woken</button>
+      </fieldset>
+      <h2>Lights</h2>
+      <ul id="lights"></ul>
+      <div class="row">
+        <button id="reset" type="button">Put everything back</button>
+      </div>
+    </section>
+
+    <p id="hint">
+      <span><b>Drag</b> a thing to carry it</span>
+      <span><b>Click</b> a lamp to switch it</span>
+      <span><b>Scroll</b> while carrying to lift</span>
+      <span><b>Drag</b> the background to look around</span>
+    </p>
+    <div id="status" role="status">Loading…</div>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>
