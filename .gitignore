@@ -1,0 +1,9 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+
+# Generated rooms and renders (rebuild with `npm run room`)
+demo/public/rooms/
+out/
