@@ -1,0 +1,9 @@
+name: Idea or question
+description: Something Roomwake should do, a question about how it works, or work you would like to take on
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What is on your mind
+    validations:
+      required: true

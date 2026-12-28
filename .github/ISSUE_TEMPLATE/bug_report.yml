@@ -1,0 +1,21 @@
+name: Something is broken
+description: The demo does not run, looks wrong, or a command fails
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you saw. A screenshot helps a lot for anything that looks wrong.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Browser, device and graphics card
+      placeholder: Chrome 140 on a 2023 MacBook Air (M2)
+  - type: textarea
+    id: console
+    attributes:
+      label: Messages from the browser console or the terminal
+      render: text
