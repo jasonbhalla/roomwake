@@ -1,8 +1,8 @@
 /**
  * Rigid-body physics for a room, on top of the Jolt engine.
  *
- * Every movable object becomes a body whose collision shape is the union of its convex
- * hulls; everything that does not move becomes one triangle mesh. Bodies start asleep, so a
+ * Every object becomes a body whose collision shape is the union of its convex hulls and
+ * balls; the room's shell becomes one triangle mesh. Bodies start asleep, so a
  * room loads exactly as it was captured and nothing stirs until it is touched.
  *
  * This module does not depend on the renderer and runs in Node as well as the browser.
@@ -254,11 +254,11 @@ export class Physics {
     J.destroy(materials);
   }
 
-  /** One movable object: a compound of its convex hulls. */
+  /** One object: a compound of its convex hulls, movable or fixed in place. */
   private addObject(index: number): void {
     const J = this.J;
     const o = this.room.objects[index];
-    if (!o.dynamic || (o.hulls.length === 0 && !o.spheres?.length)) return;
+    if (o.hulls.length === 0 && !o.spheres?.length) return;
     const compound = new J.StaticCompoundShapeSettings();
     let parts = 0;
     let size = 0;
@@ -309,8 +309,8 @@ export class Physics {
       result.Get(),
       this.p,
       this.q,
-      J.EMotionType_Dynamic,
-      MOVING,
+      o.dynamic ? J.EMotionType_Dynamic : J.EMotionType_Static,
+      o.dynamic ? MOVING : STATIC,
     );
     creation.mFriction = o.friction ?? 0.6;
     creation.mRestitution = o.restitution ?? 0.1;
@@ -322,7 +322,8 @@ export class Physics {
     const body = this.bodyInterface.CreateBody(creation);
     this.bodyInterface.AddBody(body.GetID(), J.EActivation_DontActivate);
     J.destroy(creation);
-    this.bodies[index] = body;
+    // Only what moves can be held, pushed or asked where it is.
+    if (o.dynamic) this.bodies[index] = body;
   }
 
   /**
@@ -458,6 +459,21 @@ export class Physics {
   /** Whether one object is at rest. */
   resting(object: number): boolean {
     return !this.bodies[object]?.IsActive();
+  }
+
+  /**
+   * Holds an object where it is, as if it were part of the room, or lets it go again.
+   * Other objects rest on it and bump into it; nothing moves it.
+   */
+  fix(object: number, fixed: boolean): void {
+    const body = this.bodies[object];
+    if (!body) return;
+    const J = this.J;
+    this.bodyInterface.SetMotionType(
+      body.GetID(),
+      fixed ? J.EMotionType_Static : J.EMotionType_Dynamic,
+      J.EActivation_DontActivate,
+    );
   }
 
   /** Wakes an object, so that it falls or settles if nothing holds it up. */
