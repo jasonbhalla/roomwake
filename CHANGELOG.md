@@ -6,6 +6,10 @@ Notable changes to Roomwake. The format follows [Keep a Changelog](https://keepa
 
 ### Changed
 
+- Waking a room no longer changes how it looks. The live bounced light is matched to the light of the capture, patch by patch (`src/light/calibrate.ts`), so with nothing moved the woken room settles at the scan's own light: on the draft test room the picture now differs from the scan by 4 of 255 per colour channel on average, where it differed by 20 and was a quarter darker. Room files gain an optional array for it, `bulbShare`: how much of each surfel's captured light came straight from bulbs. `npm run room` and `npm run wake` both write it.
+- Light between neighbouring patches is found with rays (256 per patch) where it was a formula between patch centres, which lost light wherever two surfaces meet; patches a few sizes apart use four surfels each. A patch's light from the bulbs is the mean over sixteen of its own surfels, where it was four points on a disk that could lie inside a neighbouring thing.
+- Surfaces that something lies on, or that are inside something solid (the floor under a rug or a chest), are found by one rule (`src/light/cover.ts`) and neither receive nor send light until they are uncovered.
+- Surfel areas hold where finely and coarsely sampled parts of a surface meet, and no longer count a rug and the floor a centimetre under it as one surface.
 - The test room's light is now a converged solution: bounces are followed until the light is absorbed (they were cut off after four to six), glowing surfaces are summed exactly piece by piece, and bounced light is averaged only within one surface and only as far as it stays even. Rooms come out brighter, and thin things lying on others (the rug) are no longer darkened by the hidden surface under them. Two new tests hold the simulation to exact answers: a glowing box, and a closed room that must absorb exactly what its bulb gives off.
 - The test room covers thin and tightly curved things with smaller surfels, down to a quarter of the spacing. A lamp's pole used to be drawn with disks wider than itself, which blocked light that should have passed it. The draft room now has about 380,000 surfels (it had 234,000) and takes about 40 seconds to build.
 - Patch areas for the live bounced light are measured from how densely the surfels lie, with a correction at the rims of surfaces, not assumed from their radius.
@@ -15,6 +19,7 @@ Notable changes to Roomwake. The format follows [Keep a Changelog](https://keepa
 - Waking a scan, first stage (`src/wake`, `npm run wake`): from surfel positions and captured colours alone, the light that was arriving at every surfel during capture, the lamps the scan does not show, the surfaces that glow, and the surface colours with the light taken out. The result is a room file whose lights can be switched and dimmed in the demo, and a score against the true answers of the test room.
 - Pictures and a clip in the README, and the scripts that make them from the running demo: `scripts/media.ts` (stills) and `scripts/clip.ts` (an animated GIF, stepped frame by frame so that it comes out the same on any machine).
 - `toScan`, which strips a room down to what a scan holds, and `scoreWake`, which compares a woken room with the truth.
+- `node scripts/light.ts`, which measures how close the live light is to the captured light without a GPU (`src/light/reference.ts` redoes the patch light on the CPU), and `Renderer.readPatchLight()`, which reads it back from the GPU.
 - A WebGL2 surface-splatting renderer for rooms made of surfels.
 - Live direct light: bulbs with soft shadows from cube shadow maps drawn from the surfels.
 - Live bounced light: patches, form factors computed in web workers, and a radiosity solve on the GPU each frame.

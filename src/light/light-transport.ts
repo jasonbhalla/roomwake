@@ -5,9 +5,15 @@
  * bounced light fills in over the first seconds. When objects move, the rows and columns of
  * their patches are recomputed first; `refreshAll` then brings everything else up to date
  * (other patches' views of each other change when something moves between them).
+ *
+ * Rows computed while everything is where it was captured also give each patch its gain,
+ * which matches the live light to the captured light (`calibrate.ts`).
  */
-import type { PatchData, Renderer } from '../render/renderer.ts';
+import type { Renderer } from '../render/renderer.ts';
 import type { Room } from '../scan/room.ts';
+import { gainFloor, rowGain } from './calibrate.ts';
+import type { Patches } from './patches.ts';
+import { capturePoses, thinOccluders } from './transport.ts';
 import type { TransportJob, TransportResult, TransportSetup } from './transport-worker.ts';
 
 export interface LightTransportOptions {
@@ -24,7 +30,12 @@ interface Pending {
 
 export class LightTransport {
   private readonly renderer: Renderer;
-  private readonly patches: PatchData;
+  private readonly patches: Patches;
+  /** Object poses at capture, and whether each running job was started with them. */
+  private readonly rest: Float32Array;
+  private readonly atRest = new Map<number, boolean>();
+  private readonly floor: [number, number, number];
+  private readonly gain = new Float32Array(3);
   private readonly workers: Worker[] = [];
   private readonly idle: Worker[] = [];
   private urgent: Pending[] = [];
@@ -38,36 +49,16 @@ export class LightTransport {
   private done = 0;
   onProgress?: (fraction: number) => void;
 
-  constructor(
-    room: Room,
-    patches: PatchData,
-    renderer: Renderer,
-    opts: LightTransportOptions = {},
-  ) {
+  constructor(room: Room, patches: Patches, renderer: Renderer, opts: LightTransportOptions = {}) {
     this.renderer = renderer;
     this.patches = patches;
+    this.rest = capturePoses(room);
+    this.floor = gainFloor(patches);
     this.objectPatches = room.objects.map(() => []);
     for (let p = 0; p < patches.count; p++) this.objectPatches[patches.object[p]].push(p);
 
-    // Occluders: every k-th surfel, enlarged to cover the same area.
-    const s = room.surfels;
-    const stride = Math.max(1, Math.ceil(s.count / (opts.maxOccluders ?? 90000)));
-    const count = Math.ceil(s.count / stride);
-    const occluders = {
-      count,
-      position: new Float32Array(count * 3),
-      normal: new Float32Array(count * 3),
-      radius: new Float32Array(count),
-      object: new Uint16Array(count),
-    };
-    const grow = Math.sqrt(stride) * (stride > 1 ? 0.85 : 1);
-    for (let k = 0; k < count; k++) {
-      const i = k * stride;
-      occluders.position.set(s.position.subarray(i * 3, i * 3 + 3), k * 3);
-      occluders.normal.set(s.normal.subarray(i * 3, i * 3 + 3), k * 3);
-      occluders.radius[k] = s.radius[i] * grow;
-      occluders.object[k] = s.object[i];
-    }
+    const thin = thinOccluders(room, opts.maxOccluders, patches.member);
+    const occluders = { ...thin, patch: thin.patch ?? new Int32Array(thin.count) };
     const area = new Float32Array(patches.count);
     for (let p = 0; p < patches.count; p++)
       area[p] = Math.PI * patches.radius[p] * patches.radius[p];
@@ -80,6 +71,7 @@ export class LightTransport {
         normal: patches.normal,
         area,
         object: patches.object,
+        samples: patches.samples,
       },
       occluders,
     };
@@ -146,10 +138,18 @@ export class LightTransport {
       const next = this.urgent.shift() ?? this.queue.shift();
       if (!next) return;
       const worker = this.idle.pop()!;
+      const poses = this.renderer.poses.slice();
+      const id = this.nextId++;
+      // Nothing has been moved by more than a few millimetres.
+      let rest = poses.length === this.rest.length;
+      for (let k = 0; rest && k < poses.length; k++) {
+        if (Math.abs(poses[k] - this.rest[k]) > 0.004) rest = false;
+      }
+      this.atRest.set(id, rest);
       const job: TransportJob = {
         type: 'job',
-        id: this.nextId++,
-        poses: this.renderer.poses.slice(),
+        id,
+        poses,
         rows: next.rows,
         columns: next.columns,
       };
@@ -159,9 +159,16 @@ export class LightTransport {
 
   private receive(worker: Worker, result: TransportResult): void {
     const n = this.patches.count;
+    const rest = this.atRest.get(result.id) === true;
+    this.atRest.delete(result.id);
     let at = 0;
     for (const row of result.rows) {
-      this.renderer.setFormFactorRow(row, result.data.subarray(at, at + n));
+      const values = result.data.subarray(at, at + n);
+      this.renderer.setFormFactorRow(row, values);
+      if (rest) {
+        rowGain(values, this.patches, row, this.floor, this.gain);
+        this.renderer.setPatchGain(row, this.gain[0], this.gain[1], this.gain[2]);
+      }
       at += n;
     }
     for (const column of result.columns) {

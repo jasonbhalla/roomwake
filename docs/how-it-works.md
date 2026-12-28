@@ -42,22 +42,49 @@ Most of the light in a lamp-lit room has bounced at least once. The ceiling glow
 
 **Patches.** Surfels are grouped into patches, roughly 30 cm across, each a piece of one object facing one way ([`src/light/patches.ts`](../src/light/patches.ts)). Light is exchanged between patches, and each surfel takes its bounced light from the three nearest patches of its own object.
 
-**Form factors.** For a receiving patch `i` and a sending patch `j`,
+**Form factors.** `F(i, j)` says how much of the light that patch `j` sends out arrives at patch `i`. How it is found depends on how far apart the two patches are, measured against their sizes ([`src/light/transport.ts`](../src/light/transport.ts)):
 
-    F(i, j) = A_j · cos θ_i · cos θ_j / (π r² + A_j) · V(i, j)
+- _Far apart_, which is most pairs: between the two centres,
 
-where `r` is the distance between the patch centres, the angles are measured from each patch's normal to the line joining them, `A_j` is the sender's area and `V` is 1 if the centres can see each other, 0 if something is in the way. Visibility is found by casting a ray through a bounding-volume hierarchy of the room's surfels. The whole matrix is computed in web workers when the room loads ([`src/light/transport.ts`](../src/light/transport.ts)).
+      F(i, j) = A_j · cos θ_i · cos θ_j / (π r² + A_j) · V(i, j)
 
-In a closed room the factors of each row sum to 1: all the light a patch could receive comes from somewhere. The tests check this.
+  where `r` is the distance between the centres, the angles are measured from each patch's normal to the line joining them, `A_j` is the sender's area and `V` is 1 if the centres can see each other, 0 if something is in the way. Visibility is one ray through a bounding-volume hierarchy of the room's surfels.
+- _A few sizes apart_: the same formula between four surfels of each patch, with a ray for every pair, so that a sender that is half hidden gives about half.
+- _Neighbours_, and a patch with itself where its surface curves: the formula fails here (two patches that meet in a corner are closer than they are wide), so there is none. 256 rays leave surfels of the receiving patch, spread as a matte surface receives light, and the share of them that lands on patch `j` first is `F(i, j)`. Each patch always casts the same rays, so light does not flicker when a row is computed again.
+
+A patch's area is the sum of the areas its surfels stand for, and those come from how densely the surfels lie on their surface, not from their radii, since disks overlap by amounts that vary ([`src/light/area.ts`](../src/light/area.ts)). The whole matrix is computed in web workers when the room loads.
+
+In a closed room the factors of each row sum to 1: all the light a patch could receive comes from somewhere. The tests check this, with the formula alone and with the rays, and check two squares that meet at a right angle against the exact answer (0.2).
+
+**Covered surfaces.** The floor under a rug and the wall behind a picture hold surfels too, and they must stay out of the light until the rug or the picture is moved. A point of a surface counts as covered when something lies within a few centimetres in front of it, or when it is inside something solid: looking out from it, straight ahead and to four sides, the first thing met is each time the back of a surface ([`src/light/cover.ts`](../src/light/cover.ts)). One back is not enough, or the floor under a table whose underside the scan never saw would count as buried. Covered surfels get patches of their own, which receive and send nothing; they are looked at again whenever something moves, so the floor lights up when the rug is pulled away.
 
 **Solving.** With `B_j` the radiosity of patch `j` (the light leaving it, per unit area) and `E_i` the irradiance arriving at patch `i`,
 
     E_i = E_direct,i + Σ_j F(i, j) · B_j
     B_i = emitted_i + ρ_i · E_i
 
-This runs on the GPU, with patches as texels and the matrix as a texture: one pass computes each patch's direct light from the bulbs using the shadow maps, and a second pass does the sum. Each frame performs one more bounce on top of the previous frame's result, so the solution settles within a few frames after a change and costs the same whether one lamp moved or five.
+This runs on the GPU, with patches as texels and the matrix as a texture: one pass computes each patch's direct light from the bulbs, as the mean over up to sixteen of its own surfels looked up in the shadow maps, and a second pass does the sum. Each frame performs one more bounce on top of the previous frame's result, so the solution settles within a few frames after a change and costs the same whether one lamp moved or five.
 
 **When things move.** A lamp that moves or dims changes only `E_direct` and `emitted`: the matrix stays valid, and the bounced light follows at full frame rate. An object that moves changes the matrix: the rows and columns of its own patches are recomputed by the workers while it moves, and the rest of the matrix, where the object may now block or unblock light between other patches, is refreshed when it comes to rest.
+
+**Matching the capture.** All of this is approximate: one value per patch, one ray for most pairs, areas estimated from the surfels. Patch by patch, the live room gathers a little more or less light than the room did when it was captured, and waking a scan should not change how it looks. A room file can say, for every surfel, how much of its captured light came straight from the bulbs (`bulbShare`). From that, each patch knows what it sent out when captured (`B_captured`) and what it gathered from other surfaces (`G_captured`). With the form factors of the room as it was captured,
+
+    gain(i) = G_captured,i / Σ_j F(i, j) · B_captured,j
+
+is what row `i` of the matrix is off by, and the renderer multiplies what patch `i` gathers by it ([`src/light/calibrate.ts`](../src/light/calibrate.ts)). With nothing moved and every light as it was, the live light then settles exactly at the captured light of every patch. When things move or lights change, `F` and `B` change and the gain stays: it corrects how a patch sums up its surroundings, not what is in them. It is kept between ½ and 2, and covered patches keep a gain of 1.
+
+There is no such correction per surfel, on purpose. It would make the woken room match the scan pixel for pixel, and it would freeze the shadows and glows of the capture into the surfaces, to stay behind as ghosts when the lamp is carried off.
+
+Measured on the draft test room (5,422 patches) with everything where it was captured, by `node scripts/light.ts`, which redoes the patch light on the CPU and compares it with the room file, over all surfaces that can be seen:
+
+| Bounced light, live ÷ captured | Everything | Floor | Ceiling | Walls | Things |
+| ------------------------------ | ---------- | ----- | ------- | ----- | ------ |
+| Form factors as computed       | 0.88       | 0.85  | 0.89    | 0.89  | 0.87   |
+| Matched to the capture         | 0.98       | 0.97  | 0.99    | 0.99  | 0.97   |
+
+The colour a surfel sends out is then off by 6% on average (11% without the gain), which is what one value per 30 cm patch cannot follow. In the browser, from the viewpoint of the README's pictures, the woken room and the scan differ by 4 of 255 per colour channel on average, and the woken picture has 96% of the scan's brightness (97% in the finer "good" room; before the matching and the rays it was 76%, and the pictures differed by 20 of 255). The same holds for a room woken from its captured colours alone by `npm run wake`, whose lamps and whose `bulbShare` are the wake's own findings.
+
+What remains is mostly light straight from the bulbs: at the patches of the walls, ceiling and floor of the draft room it is 8 to 21% weaker live than captured (3 to 14% in the good room), because the surfel disks at the rim of a lampshade hang over its opening in the shadow maps and narrow the cone of light that leaves it. The wake's own ray tracing cuts such overhangs off at the rim ([`surfelRims`](../src/light/area.ts)); the shadow maps do not yet.
 
 ## Things that move
 

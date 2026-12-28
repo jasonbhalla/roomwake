@@ -8,7 +8,14 @@
  *   4. A full-screen pass adds per-pixel bulb light with soft shadows and tone-maps.
  */
 import { Rng } from '../math/random.ts';
-import { type Mat4, mat4Invert, mat4Multiply, type Quat, type Vec3 } from '../math/vec.ts';
+import {
+  type Mat4,
+  mat4Invert,
+  mat4Multiply,
+  type Quat,
+  type Vec3,
+  writePoseRows,
+} from '../math/vec.ts';
 import { toHalf } from '../scan/encode.ts';
 import type { Room } from '../scan/room.ts';
 import { createFramebuffer, createTexture, type GL, Program } from './gl.ts';
@@ -17,6 +24,7 @@ import {
   lightingFragment,
   MAX_EMITTERS,
   MAX_LIGHTS,
+  PATCH_SAMPLES,
   patchBounceFragment,
   patchDirectFragment,
   surfelAccumFragment,
@@ -52,6 +60,11 @@ export interface PatchData {
   /** Per surfel: three patch indices and two 8-bit weights (the third is the remainder). */
   surfelPatches: Uint16Array;
   surfelWeights: Uint8Array;
+  /**
+   * Up to `PATCH_SAMPLES` points of each patch's surface, in the object's frame: the light
+   * that bulbs give a patch is the mean over them. Without it, the patch's centre is used.
+   */
+  samples?: { count: Uint8Array; position: Float32Array; normal: Float32Array };
 }
 
 interface Chunk {
@@ -139,6 +152,13 @@ export class Renderer {
     normal: WebGLTexture;
     albedo: WebGLTexture;
     emission: WebGLTexture;
+    /** Sample points of the patches: `PATCH_SAMPLES` texels in a row per patch. */
+    samplePosition: WebGLTexture;
+    sampleNormal: WebGLTexture;
+    /** What each patch gathers is multiplied by this (rgb): see `src/light/calibrate.ts`. */
+    gain: WebGLTexture;
+    gainValues: Float32Array;
+    gainDirty: boolean;
     formFactors: WebGLTexture;
     direct: WebGLTexture;
     directFbo: WebGLFramebuffer;
@@ -150,7 +170,6 @@ export class Renderer {
   private readonly blackTexture: WebGLTexture;
   private readonly floatBlend: boolean;
   private readonly maxPixelRatio: number;
-  private frame = 0;
 
   /** Bulbs in world space, refreshed from object poses each frame. */
   private lightPos = new Float32Array(MAX_LIGHTS * 4);
@@ -416,25 +435,7 @@ export class Renderer {
 
   /** Moves an object. Position and rotation are the object's pose in the world. */
   setObjectPose(index: number, position: ArrayLike<number>, rotation: ArrayLike<number>): void {
-    const m = this.objectMatrices;
-    const o = index * 16;
-    const x = rotation[0];
-    const y = rotation[1];
-    const z = rotation[2];
-    const w = rotation[3];
-    // Rows of the rotation matrix, with the translation in the fourth component.
-    m[o] = 1 - 2 * (y * y + z * z);
-    m[o + 1] = 2 * (x * y - w * z);
-    m[o + 2] = 2 * (x * z + w * y);
-    m[o + 3] = position[0];
-    m[o + 4] = 2 * (x * y + w * z);
-    m[o + 5] = 1 - 2 * (x * x + z * z);
-    m[o + 6] = 2 * (y * z - w * x);
-    m[o + 7] = position[1];
-    m[o + 8] = 2 * (x * z - w * y);
-    m[o + 9] = 2 * (y * z + w * x);
-    m[o + 10] = 1 - 2 * (x * x + y * y);
-    m[o + 11] = position[2];
+    writePoseRows(this.objectMatrices, index * 16, position, rotation);
     this.objectsDirty = true;
     this.shadowsDirty = true;
   }
@@ -455,6 +456,16 @@ export class Renderer {
   /** Number of patches exchanging light, or 0 without bounced light. */
   get patchCount(): number {
     return this.patches?.count ?? 0;
+  }
+
+  /** Sets the factor (rgb) by which what patch `patch` gathers is multiplied; 1 at first. */
+  setPatchGain(patch: number, r: number, g: number, b: number): void {
+    const p = this.patches;
+    if (!p || patch >= p.count) return;
+    p.gainValues[patch * 4] = r;
+    p.gainValues[patch * 4 + 1] = g;
+    p.gainValues[patch * 4 + 2] = b;
+    p.gainDirty = true;
   }
 
   /** Uploads one row of form factors: what patch `row` receives from every patch. */
@@ -486,6 +497,9 @@ export class Renderer {
         p.normal,
         p.albedo,
         p.emission,
+        p.samplePosition,
+        p.sampleNormal,
+        p.gain,
         p.formFactors,
         p.direct,
         ...p.indirect,
@@ -503,6 +517,7 @@ export class Renderer {
     const nor = new Float32Array(texels * 4);
     const alb = new Float32Array(texels * 4);
     const emi = new Float32Array(texels * 4);
+    const gain = new Float32Array(texels * 4).fill(1);
     for (let i = 0; i < data.count; i++) {
       pos.set(data.position.subarray(i * 3, i * 3 + 3), i * 4);
       pos[i * 4 + 3] = data.object[i];
@@ -512,6 +527,34 @@ export class Renderer {
       alb[i * 4 + 3] = data.emitter[i];
       emi.set(data.emission.subarray(i * 3, i * 3 + 3), i * 4);
     }
+    // Sample points: xyz and 1 where there is one.
+    const K = PATCH_SAMPLES;
+    const samplePos = new Float32Array(texels * K * 4);
+    const sampleNor = new Float32Array(texels * K * 4);
+    for (let i = 0; i < data.count; i++) {
+      const n = data.samples ? Math.min(K, data.samples.count[i]) : 1;
+      for (let k = 0; k < n; k++) {
+        const to = (i * K + k) * 4;
+        if (data.samples) {
+          const from = (i * K + k) * 3;
+          samplePos.set(data.samples.position.subarray(from, from + 3), to);
+          sampleNor.set(data.samples.normal.subarray(from, from + 3), to);
+        } else {
+          samplePos.set(data.position.subarray(i * 3, i * 3 + 3), to);
+          sampleNor.set(data.normal.subarray(i * 3, i * 3 + 3), to);
+        }
+        samplePos[to + 3] = 1;
+      }
+    }
+    const sampleTexture = (d: Float32Array) =>
+      createTexture(gl, {
+        width: width * K,
+        height,
+        internalFormat: gl.RGBA32F,
+        format: gl.RGBA,
+        type: gl.FLOAT,
+        data: d,
+      });
     const f32 = (d: Float32Array) =>
       createTexture(gl, {
         width,
@@ -563,6 +606,11 @@ export class Renderer {
       normal: f32(nor),
       albedo: f32(alb),
       emission: f32(emi),
+      samplePosition: sampleTexture(samplePos),
+      sampleNormal: sampleTexture(sampleNor),
+      gain: f32(gain),
+      gainValues: gain,
+      gainDirty: false,
       formFactors,
       direct,
       directFbo: createFramebuffer(gl, [direct]),
@@ -844,13 +892,18 @@ export class Renderer {
     let prog = this.patchDirectProgram.use();
     prog
       .tex('uPatchPos', 0, p.position)
-      .tex('uPatchNormal', 1, p.normal)
-      .tex('uObjects', 2, this.objectTexture);
-    prog.f('uFrame', this.frame % 16);
-    this.bindShadowUniforms(prog, 3);
+      .tex('uSamplePos', 1, p.samplePosition)
+      .tex('uSampleNormal', 2, p.sampleNormal)
+      .tex('uObjects', 3, this.objectTexture);
+    this.bindShadowUniforms(prog, 4);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    this.unbindShadowSamplers(3);
+    this.unbindShadowSamplers(4);
 
+    if (p.gainDirty) {
+      gl.bindTexture(gl.TEXTURE_2D, p.gain);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, p.width, p.height, gl.RGBA, gl.FLOAT, p.gainValues);
+      p.gainDirty = false;
+    }
     const src = p.flip;
     const dst = 1 - src;
     gl.bindFramebuffer(gl.FRAMEBUFFER, p.fbo[dst]);
@@ -860,11 +913,43 @@ export class Renderer {
       .tex('uRadiosity', 1, p.radiosity[src])
       .tex('uDirect', 2, p.direct)
       .tex('uPatchAlbedo', 3, p.albedo)
-      .tex('uPatchEmission', 4, p.emission);
+      .tex('uPatchEmission', 4, p.emission)
+      .tex('uPatchGain', 5, p.gain);
     prog.i('uPatchCount', p.count).i('uPatchWidth', p.width);
     gl.uniform3fv(prog.loc('uEmitterPower'), this.emitterPower);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     p.flip = dst;
+  }
+
+  /**
+   * Reads the light of every patch back from the GPU, as of the last frame: what falls on
+   * it straight from the bulbs, what it gathers from other surfaces, and what it sends out
+   * (rgb per patch; irradiance for the first two, radiosity for the third). For
+   * measurements and tests; it stalls the pipeline, so not for every frame.
+   */
+  readPatchLight(): { direct: Float32Array; gathered: Float32Array; sent: Float32Array } | null {
+    const gl = this.gl;
+    const p = this.patches;
+    if (!p) return null;
+    const texels = new Float32Array(p.width * p.height * 4);
+    const read = (fbo: WebGLFramebuffer, attachment: number) => {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
+      gl.readBuffer(gl.COLOR_ATTACHMENT0 + attachment);
+      gl.readPixels(0, 0, p.width, p.height, gl.RGBA, gl.FLOAT, texels);
+      const out = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) {
+        out[i * 3] = texels[i * 4];
+        out[i * 3 + 1] = texels[i * 4 + 1];
+        out[i * 3 + 2] = texels[i * 4 + 2];
+      }
+      return out;
+    };
+    const direct = read(p.directFbo, 0);
+    const gathered = read(p.fbo[p.flip], 0);
+    const sent = read(p.fbo[p.flip], 1);
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    return { direct, gathered, sent };
   }
 
   /** Draws one frame. */
@@ -873,7 +958,6 @@ export class Renderer {
     if (!this.room) return;
     this.resize();
     const g = this.gbuffer!;
-    this.frame++;
 
     if (this.objectsDirty) {
       gl.bindTexture(gl.TEXTURE_2D, this.objectTexture);

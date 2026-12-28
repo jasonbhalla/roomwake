@@ -30,6 +30,8 @@ node scripts/shot.ts --url "http://localhost:4100/" --out out/shot.png --wait 80
 
 `node scripts/clip.ts` records an animated GIF the same way, stepping the room frame by frame (`--each "<js>"` runs before every frame with the time `t`). `node scripts/media.ts` remakes the pictures in the README; its header says which room files it needs.
 
+Light can be measured as well as looked at. `node scripts/light.ts [room.rwk]` needs no GPU: it redoes the bounced light on the CPU with everything where it was captured and prints how close it comes to the captured light, by region. In the page, `roomwake.live.renderer.readPatchLight()` returns what every patch receives from the bulbs, gathers from other surfaces and sends out, as the GPU has it in the current frame (`roomwake.live.patches` says where each patch is and what it gathered when captured).
+
 ## Driving a room from a script
 
 The page exposes `globalThis.roomwake = { live, controls, room }`. `live` is a `LiveRoom` ([`src/runtime/live-room.ts`](src/runtime/live-room.ts)), and everything a person can do with the mouse a script can do through it:
@@ -56,7 +58,7 @@ Movement takes time: after `moveHand`, wait (`await new Promise((r) => setTimeou
 - `src/math` vectors, quaternions, matrices, random numbers
 - `src/scan` room data model (`room.ts`), `.rwk` file format (`file.ts`), packing (`encode.ts`)
 - `src/render` WebGL2 renderer (`renderer.ts`), all GLSL (`shaders.ts`)
-- `src/light` patches (`patches.ts`), form factors (`transport.ts`), worker pool (`light-transport.ts`)
+- `src/light` patches (`patches.ts`), form factors (`transport.ts`), worker pool (`light-transport.ts`), surfel areas and rims (`area.ts`), covered surfaces (`cover.ts`), matching the live light to the capture (`calibrate.ts`), the same light redone on the CPU (`reference.ts`)
 - `src/trace` BVHs (`bvh.ts`), reference light simulation (`irradiance.ts`), its multi-threaded passes (`bake.ts`)
 - `src/scene` test-room construction: meshes, materials, sampling, `rooms/study.ts`
 - `src/wake` from a scan to a room: the light at capture (`gather.ts`), hidden lamps (`lamps.ts`), the pipeline (`wake.ts`), scoring against the truth (`measure.ts`)

@@ -23,21 +23,21 @@ npm run format  # fixes formatting and import order
 
 ## Where things are
 
-| Folder        | What is in it                                                                   |
-| ------------- | ------------------------------------------------------------------------------- |
-| `src/math`    | Vectors, quaternions, matrices, random numbers                                  |
-| `src/scan`    | The room data model and the `.rwk` file format                                  |
-| `src/render`  | The WebGL2 renderer: splatting, shadows, the radiosity passes                   |
-| `src/light`   | Patches and form factors: how light travels between parts of the room           |
-| `src/trace`   | Ray tracing on the CPU: BVHs and the light simulation that lights the test room |
-| `src/scene`   | Building test rooms: meshes, materials, surfel sampling                         |
-| `src/wake`    | From a scan to a room: the light at capture, hidden lamps, scoring              |
-| `src/physics` | Rigid bodies, picking and holding, on Jolt Physics                              |
-| `src/runtime` | `LiveRoom` (everything running together), mouse and touch, the camera           |
-| `demo`        | The demo page                                                                   |
-| `scripts`     | Command-line scripts: build a room, wake it, take a screenshot, record a clip   |
-| `test`        | Tests                                                                           |
-| `docs`        | How it works                                                                    |
+| Folder        | What is in it                                                                                    |
+| ------------- | ------------------------------------------------------------------------------------------------ |
+| `src/math`    | Vectors, quaternions, matrices, random numbers                                                   |
+| `src/scan`    | The room data model and the `.rwk` file format                                                   |
+| `src/render`  | The WebGL2 renderer: splatting, shadows, the radiosity passes                                    |
+| `src/light`   | Patches and form factors: how light travels between parts of the room                            |
+| `src/trace`   | Ray tracing on the CPU: BVHs and the light simulation that lights the test room                  |
+| `src/scene`   | Building test rooms: meshes, materials, surfel sampling                                          |
+| `src/wake`    | From a scan to a room: the light at capture, hidden lamps, scoring                               |
+| `src/physics` | Rigid bodies, picking and holding, on Jolt Physics                                               |
+| `src/runtime` | `LiveRoom` (everything running together), mouse and touch, the camera                            |
+| `demo`        | The demo page                                                                                    |
+| `scripts`     | Command-line scripts: build a room, wake it, measure its light, take a screenshot, record a clip |
+| `test`        | Tests                                                                                            |
+| `docs`        | How it works                                                                                     |
 
 [docs/how-it-works.md](docs/how-it-works.md) is the place to start reading.
 

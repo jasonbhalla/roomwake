@@ -138,6 +138,34 @@ export function mat4LookAt(eye: Vec3, target: Vec3, up: Vec3): Mat4 {
   return m;
 }
 
+/**
+ * Writes an object's pose as the renderer and the light transport hold it: the three rows of
+ * a 3 x 4 matrix (rotation, with the translation in the fourth column) in 12 of 16 floats.
+ */
+export function writePoseRows(
+  out: Float32Array,
+  offset: number,
+  position: ArrayLike<number>,
+  rotation: ArrayLike<number>,
+): void {
+  const x = rotation[0];
+  const y = rotation[1];
+  const z = rotation[2];
+  const w = rotation[3];
+  out[offset] = 1 - 2 * (y * y + z * z);
+  out[offset + 1] = 2 * (x * y - w * z);
+  out[offset + 2] = 2 * (x * z + w * y);
+  out[offset + 3] = position[0];
+  out[offset + 4] = 2 * (x * y + w * z);
+  out[offset + 5] = 1 - 2 * (x * x + z * z);
+  out[offset + 6] = 2 * (y * z - w * x);
+  out[offset + 7] = position[1];
+  out[offset + 8] = 2 * (x * z - w * y);
+  out[offset + 9] = 2 * (y * z + w * x);
+  out[offset + 10] = 1 - 2 * (x * x + y * y);
+  out[offset + 11] = position[2];
+}
+
 export function mat4FromRotationTranslation(
   q: Quat,
   t: Vec3,

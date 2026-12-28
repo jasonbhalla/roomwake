@@ -9,6 +9,8 @@
 
 export const MAX_LIGHTS = 8;
 export const MAX_EMITTERS = 16;
+/** Sample points a patch can have for its light from bulbs. */
+export const PATCH_SAMPLES = 16;
 
 const HEADER = `#version 300 es
 precision highp float;
@@ -312,30 +314,32 @@ void main() {
 export const patchDirectFragment = `${HEADER}
 out vec4 oDirect;
 uniform sampler2D uPatchPos;     // xyz object-local, w object index
-uniform sampler2D uPatchNormal;  // xyz object-local, w radius
+uniform sampler2D uSamplePos;    // ${PATCH_SAMPLES} texels per patch: xyz object-local, w 1 where there is a sample
+uniform sampler2D uSampleNormal;
 uniform sampler2D uObjects;
-uniform float uFrame;
 ${SHADOW_LIB}
 
 void main() {
   ivec2 at = ivec2(gl_FragCoord.xy);
-  vec4 pp = texelFetch(uPatchPos, at, 0);
-  vec4 pn = texelFetch(uPatchNormal, at, 0);
-  int object = int(pp.w + 0.5);
+  int object = int(texelFetch(uPatchPos, at, 0).w + 0.5);
   vec4 r0 = texelFetch(uObjects, ivec2(0, object), 0);
   vec4 r1 = texelFetch(uObjects, ivec2(1, object), 0);
   vec4 r2 = texelFetch(uObjects, ivec2(2, object), 0);
-  vec3 p = vec3(dot(r0.xyz, pp.xyz) + r0.w, dot(r1.xyz, pp.xyz) + r1.w, dot(r2.xyz, pp.xyz) + r2.w);
-  vec3 n = vec3(dot(r0.xyz, pn.xyz), dot(r1.xyz, pn.xyz), dot(r2.xyz, pn.xyz));
-  vec3 t = normalize(abs(n.y) < 0.99 ? cross(vec3(0.0, 1.0, 0.0), n) : cross(vec3(1.0, 0.0, 0.0), n));
-  vec3 b = cross(n, t);
-  // Average over a few points spread across the patch.
+  // The mean over points of the patch's own surface. The pattern of the shadow lookups is
+  // fixed per point, so the result holds still from frame to frame.
   vec3 sum = vec3(0.0);
-  for (int i = 0; i < 4; i++) {
-    vec2 o = POISSON[(i * 5 + int(uFrame)) & 15] * pn.w * 0.7;
-    sum += bulbLight(p + t * o.x + b * o.y, n, float(i) * 1.7 + uFrame, 4);
+  float count = 0.0;
+  for (int k = 0; k < ${PATCH_SAMPLES}; k++) {
+    ivec2 q = ivec2(at.x * ${PATCH_SAMPLES} + k, at.y);
+    vec4 sp = texelFetch(uSamplePos, q, 0);
+    if (sp.w < 0.5) break;
+    vec3 sn = texelFetch(uSampleNormal, q, 0).xyz;
+    vec3 p = vec3(dot(r0.xyz, sp.xyz) + r0.w, dot(r1.xyz, sp.xyz) + r1.w, dot(r2.xyz, sp.xyz) + r2.w);
+    vec3 n = vec3(dot(r0.xyz, sn), dot(r1.xyz, sn), dot(r2.xyz, sn));
+    sum += bulbLight(p, n, float(k) * 1.7, 8);
+    count += 1.0;
   }
-  oDirect = vec4(sum * 0.25, 1.0);
+  oDirect = vec4(count > 0.0 ? sum / count : vec3(0.0), 1.0);
 }
 `;
 
@@ -347,6 +351,7 @@ uniform sampler2D uRadiosity;    // previous radiosity
 uniform sampler2D uDirect;       // irradiance from bulbs
 uniform sampler2D uPatchAlbedo;  // rgb albedo, a emitter index + 1
 uniform sampler2D uPatchEmission;
+uniform sampler2D uPatchGain;    // rgb: what the patch gathers is multiplied by this
 uniform vec3 uEmitterPower[${MAX_EMITTERS}];
 uniform int uPatchCount;
 uniform int uPatchWidth;
@@ -360,6 +365,7 @@ void main() {
     float f = texelFetch(uFormFactors, ivec2(j, self), 0).r;
     if (f > 0.0) gathered += f * texelFetch(uRadiosity, ivec2(j % uPatchWidth, j / uPatchWidth), 0).rgb;
   }
+  gathered *= texelFetch(uPatchGain, at, 0).rgb;
   vec4 albedo = texelFetch(uPatchAlbedo, at, 0);
   int emitter = int(albedo.a + 0.5);
   vec3 power = emitter > 0 ? uEmitterPower[emitter - 1] : vec3(0.0);

@@ -6,10 +6,10 @@
  * let go, switch a light, reset.
  */
 import { LightTransport } from '../light/light-transport.ts';
-import { buildPatches } from '../light/patches.ts';
+import { buildPatches, type Patches } from '../light/patches.ts';
 import type { Quat, Vec3 } from '../math/vec.ts';
 import { Physics, type RayHit } from '../physics/physics.ts';
-import { type PatchData, Renderer, type RendererOptions } from '../render/renderer.ts';
+import { Renderer, type RendererOptions } from '../render/renderer.ts';
 import type { Room } from '../scan/room.ts';
 import { OrbitCamera } from './camera.ts';
 
@@ -45,7 +45,7 @@ export class LiveRoom {
   readonly renderer: Renderer;
   readonly physics: Physics;
   readonly camera = new OrbitCamera();
-  readonly patches: PatchData | null;
+  readonly patches: Patches | null;
   readonly transport: LightTransport | null;
   readonly lights: Light[];
   /** Seconds simulated per second of real time; 0 pauses the physics. */

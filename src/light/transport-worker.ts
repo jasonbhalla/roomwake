@@ -6,8 +6,10 @@
  */
 import {
   buildOccluderBvh,
-  formFactorColumn,
+  formFactorColumns,
   formFactorRow,
+  type PatchSamples,
+  samplesToWorld,
   toWorld,
   type WorldPatches,
 } from './transport.ts';
@@ -20,6 +22,8 @@ export interface TransportSetup {
     normal: Float32Array;
     area: Float32Array;
     object: Uint16Array;
+    /** Surfels standing for each patch, in the frames of their objects. */
+    samples: PatchSamples;
   };
   occluders: {
     count: number;
@@ -27,6 +31,8 @@ export interface TransportSetup {
     normal: Float32Array;
     radius: Float32Array;
     object: Uint16Array;
+    /** The patch of each occluding disk. */
+    patch: Int32Array;
   };
 }
 
@@ -86,7 +92,16 @@ self.onmessage = (event: MessageEvent<TransportSetup | TransportJob>) => {
     );
     cached = {
       poses: message.poses,
-      world: { count: patches.count, position: pw.position, normal: pw.normal, area: patches.area },
+      world: {
+        count: patches.count,
+        position: pw.position,
+        normal: pw.normal,
+        area: patches.area,
+        samples: samplesToWorld(message.poses, patches.object, patches.samples, patches.count),
+        owner: occluders.patch,
+        object: patches.object,
+        occluderObject: occluders.object,
+      },
       bvh: buildOccluderBvh({
         count: occluders.count,
         position: ow.position,
@@ -104,10 +119,7 @@ self.onmessage = (event: MessageEvent<TransportSetup | TransportJob>) => {
     formFactorRow(world, bvh, i, data.subarray(at, at + n));
     at += n;
   }
-  for (const j of message.columns) {
-    formFactorColumn(world, bvh, j, data.subarray(at, at + n));
-    at += n;
-  }
+  formFactorColumns(world, bvh, message.columns, data.subarray(at));
   const result: TransportResult = {
     id: message.id,
     rows: message.rows,

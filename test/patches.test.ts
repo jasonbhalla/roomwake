@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildPatches,
+  COVERED_BY_OTHER,
+  COVERED_BY_OWN,
+  coveredSurfels,
+  SEALED,
+} from '../src/light/patches.ts';
+import { smallRoom } from './helpers/small-room.ts';
+
+describe('patches', async () => {
+  const room = await smallRoom();
+  const s = room.surfels;
+  const patches = buildPatches(room, { size: 0.3 });
+
+  it('tell what lies under a thing of its own object from what lies under another', () => {
+    const covered = coveredSurfels(room);
+    const chest = room.objects.findIndex((o) => o.name === 'chest');
+    let underRug = 0;
+    let underChest = 0;
+    for (let i = 0; i < s.count; i++) {
+      if (s.object[i] !== 0 || s.normal[i * 3 + 1] < 0.9 || s.position[i * 3 + 1] > 0.002) continue;
+      const x = s.position[i * 3];
+      const z = s.position[i * 3 + 2];
+      // Well inside the rug (part of the room itself) and well inside the chest's footprint.
+      if (Math.abs(x - 0.3) < 0.6 && Math.abs(z - 0.3) < 0.4) {
+        expect(covered[i]).toBe(COVERED_BY_OWN);
+        underRug++;
+      }
+      if (Math.abs(x - 0.8) < 0.3 && Math.abs(z + 0.9) < 0.12) {
+        expect(covered[i]).toBe(COVERED_BY_OTHER);
+        underChest++;
+      }
+    }
+    expect(underRug).toBeGreaterThan(100);
+    expect(underChest).toBeGreaterThan(20);
+    expect(room.objects[chest].name).toBe('chest');
+  });
+
+  it('keep what is sealed in the dark out of the light altogether', () => {
+    // The floor under the rug never saw light: one patch of no size holds all of it.
+    const sealed: number[] = [];
+    for (let p = 0; p < patches.count; p++) if (patches.covered[p] === SEALED) sealed.push(p);
+    expect(sealed.length).toBe(1);
+    expect(patches.radius[sealed[0]]).toBe(0);
+    expect(patches.samples.count[sealed[0]]).toBe(0);
+    let members = 0;
+    for (let i = 0; i < s.count; i++) {
+      if (patches.member[i] !== sealed[0]) continue;
+      members++;
+      expect(patches.surfelPatches[i * 3]).toBe(sealed[0]);
+      expect(patches.surfelWeights[i * 2]).toBe(255);
+    }
+    expect(members).toBeGreaterThan(100);
+  });
+
+  it('say what each patch sent, and how much of it came from bulbs and from surfaces', () => {
+    const { captured, gathered, direct } = patches;
+    expect(gathered).toBeDefined();
+    expect(direct).toBeDefined();
+    if (!gathered || !direct) return;
+    // Sent out = glow + albedo × (light from bulbs + light from surfaces), patch by patch.
+    let worst = 0;
+    for (let p = 0; p < patches.count; p++) {
+      if (patches.radius[p] === 0) continue;
+      for (let c = 0; c < 3; c++) {
+        const k = p * 3 + c;
+        const sent = Math.PI * patches.emission[k] + patches.albedo[k] * (direct[k] + gathered[k]);
+        worst = Math.max(worst, Math.abs(sent - captured[k]) / (captured[k] + 0.05));
+        expect(gathered[k]).toBeGreaterThanOrEqual(0);
+        expect(direct[k]).toBeGreaterThanOrEqual(0);
+      }
+    }
+    expect(worst).toBeLessThan(0.02);
+  });
+
+  it('cover the surfaces of the room once', () => {
+    let fromPatches = 0;
+    for (let p = 0; p < patches.count; p++) fromPatches += Math.PI * patches.radius[p] ** 2;
+    let fromSurfels = 0;
+    for (let i = 0; i < s.count; i++) {
+      if (patches.covered[patches.member[i]] !== SEALED) fromSurfels += patches.areas[i];
+    }
+    expect(Math.abs(fromPatches - fromSurfels) / fromSurfels).toBeLessThan(0.001);
+    // The room is 3 × 2.4 × 3 m with a few things in it: some 50 to 60 m² of surface.
+    expect(fromSurfels).toBeGreaterThan(48);
+    expect(fromSurfels).toBeLessThan(62);
+  });
+});

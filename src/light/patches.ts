@@ -11,6 +11,8 @@ import type { PatchData } from '../render/renderer.ts';
 import type { Room } from '../scan/room.ts';
 import { buildDiskBvh, DiskBvh } from '../trace/bvh.ts';
 import { surfelAreas } from './area.ts';
+import { coveringDisk } from './cover.ts';
+import { type PatchSamples, SAMPLES } from './transport.ts';
 
 export interface PatchOptions {
   /** Edge of the grid cells that bound a patch, in metres. */
@@ -22,10 +24,26 @@ export interface PatchOptions {
 }
 
 /**
- * Marks surfels that have something resting right on top of them: the floor under a rug,
- * the wall behind a picture, the table under a mug. They receive no light until whatever
+ * Marks surfels that have something resting right on top of them, or that are inside
+ * something solid: the floor under a rug or a chest, the wall behind a picture, the table
+ * under a mug (`cover.ts` says how that is told). They receive no light until whatever
  * covers them is moved, so they must not be averaged with their lit neighbours.
+ *
+ * 0 for open surfels, `COVERED_BY_OWN` where another part of the surfel's own object
+ * covers it (for good: the two move together), `COVERED_BY_OTHER` where another object
+ * does (until one of them is moved).
  */
+export const COVERED_BY_OWN = 1;
+export const COVERED_BY_OTHER = 2;
+/**
+ * For patches: covered by its own object and without light in the capture (the floor under
+ * a fitted carpet, the inside of a closed box). Such surfels never take part in the light;
+ * they all share one patch of no size.
+ */
+export const SEALED = 3;
+/** Sealed surfels reflected less than this share of the room's average. */
+const SEALED_BELOW = 0.02;
+
 export function coveredSurfels(room: Room, reach = 0.05): Uint8Array {
   const s = room.surfels;
   const n = s.count;
@@ -50,25 +68,17 @@ export function coveredSurfels(room: Room, reach = 0.05): Uint8Array {
   const bvh = new DiskBvh(buildDiskBvh(position, normal, s.radius, n));
   const covered = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
-    const nx = normal[i * 3];
-    const ny = normal[i * 3 + 1];
-    const nz = normal[i * 3 + 2];
-    // Start just above the surfel so that its own neighbours do not count.
-    const lift = 0.003;
-    if (
-      bvh.occluded(
-        position[i * 3] + nx * lift,
-        position[i * 3 + 1] + ny * lift,
-        position[i * 3 + 2] + nz * lift,
-        nx,
-        ny,
-        nz,
-        0,
-        reach,
-      )
-    ) {
-      covered[i] = 1;
-    }
+    const by = coveringDisk(
+      bvh,
+      position[i * 3],
+      position[i * 3 + 1],
+      position[i * 3 + 2],
+      normal[i * 3],
+      normal[i * 3 + 1],
+      normal[i * 3 + 2],
+      reach,
+    );
+    if (by >= 0) covered[i] = s.object[by] === s.object[i] ? COVERED_BY_OWN : COVERED_BY_OTHER;
   }
   return covered;
 }
@@ -83,21 +93,54 @@ function facing(nx: number, ny: number, nz: number): number {
   return nz >= 0 ? 4 : 5;
 }
 
-/** Patches, plus which patch every surfel is a member of. */
+/** Patches, plus which patch every surfel is a member of and what the capture says of them. */
 export interface Patches extends PatchData {
   member: Int32Array;
+  /** Surface area each surfel stands for, m². */
+  areas: Float32Array;
+  /** Per patch: 0, `COVERED_BY_OWN` or `COVERED_BY_OTHER`, as its surfels were captured. */
+  covered: Uint8Array;
+  /** Surfels standing for each patch between near patches, in the patch's object's frame. */
+  samples: PatchSamples;
+  /** Radiosity of every patch when the room was captured (π × its mean captured colour). */
+  captured: Float32Array;
+  /**
+   * Irradiance every patch received from other surfaces when the room was captured, rgb,
+   * averaged over the patch with the surfels' albedo as weight. Absent when the room does
+   * not say how much of its light came straight from bulbs (`Surfels.bulbShare`).
+   */
+  gathered?: Float32Array;
+  /** The same for the light straight from the bulbs. */
+  direct?: Float32Array;
 }
 
 export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
   const s = room.surfels;
   const size = opts.size ?? 0.3;
-  let areas = opts.areas;
-  if (!areas) {
-    areas = new Float32Array(s.count);
-    for (const o of room.objects) surfelAreas(s, o.first, o.count, {}, areas);
-  }
   const slab = opts.slab ?? 0.04;
   const covered = coveredSurfels(room);
+  let areas = opts.areas;
+  if (!areas) {
+    // A covered surface and what lies on it are two surfaces, however close.
+    areas = new Float32Array(s.count);
+    for (const o of room.objects) surfelAreas(s, o.first, o.count, { group: covered }, areas);
+  }
+  {
+    const reflected = (i: number) =>
+      0.2126 * Math.max(0, s.color[i * 3] - s.emission[i * 3]) +
+      0.7152 * Math.max(0, s.color[i * 3 + 1] - s.emission[i * 3 + 1]) +
+      0.0722 * Math.max(0, s.color[i * 3 + 2] - s.emission[i * 3 + 2]);
+    let mean = 0;
+    let area = 0;
+    for (let i = 0; i < s.count; i++) {
+      mean += reflected(i) * areas[i];
+      area += areas[i];
+    }
+    mean /= area || 1;
+    for (let i = 0; i < s.count; i++) {
+      if (covered[i] === COVERED_BY_OWN && reflected(i) < SEALED_BELOW * mean) covered[i] = SEALED;
+    }
+  }
 
   // Each object gets its own grid, fitted to its bounding box, so that a small object is a
   // single cell (at most six patches, one per facing) wherever it sits in its own frame.
@@ -132,8 +175,12 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
   const index = new Map<string, number>();
   const surfelPatch = new Int32Array(s.count);
   // Per patch: area, then area-weighted sums of position (3), normal (3), albedo (3) and
-  // emission (3), then object, emitter, cell (3) and the covered flag.
+  // emission (3), then object, emitter, cell (3) and the covered flag, then area-weighted
+  // sums of the captured colour (3) and of the part of it that is reflected bulb light (3).
   const acc: number[][] = [];
+  // Without bulbs, all light comes from surfaces and the room need not say so.
+  const share = s.bulbShare;
+  const split = share !== undefined || room.emitters.every((e) => !e.bulb);
   for (let i = 0; i < s.count; i++) {
     const x = s.position[i * 3];
     const y = s.position[i * 3 + 1];
@@ -146,7 +193,10 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
     // Along the facing axis the cells are thin slabs, so that parallel surfaces at
     // different depths (a table top and the shelf under it) stay apart.
     const depth = Math.floor((face < 2 ? x : face < 4 ? y : z) / slab);
-    const key = `${s.object[i]}|${ix}|${iy}|${iz}|${face}|${depth}|${s.emitter[i]}|${covered[i]}`;
+    const key =
+      covered[i] === SEALED
+        ? 'sealed'
+        : `${s.object[i]}|${ix}|${iy}|${iz}|${face}|${depth}|${s.emitter[i]}|${covered[i]}`;
     let p = index.get(key);
     if (p === undefined) {
       p = acc.length;
@@ -171,6 +221,12 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
         iy,
         iz,
         covered[i],
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
       ]);
     }
     surfelPatch[i] = p;
@@ -189,6 +245,12 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
     c[10] += s.emission[i * 3] * a;
     c[11] += s.emission[i * 3 + 1] * a;
     c[12] += s.emission[i * 3 + 2] * a;
+    for (let k = 0; k < 3; k++) {
+      const colour = s.color[i * 3 + k];
+      c[19 + k] += colour * a;
+      const reflected = Math.max(0, colour - s.emission[i * 3 + k]);
+      if (share) c[22 + k] += (reflected * a * share[i * 3 + k]) / 255;
+    }
   }
 
   const count = acc.length;
@@ -196,6 +258,8 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
   const data: Patches = {
     count,
     member: surfelPatch,
+    areas,
+    covered: new Uint8Array(count),
     position: new Float32Array(count * 3),
     normal: new Float32Array(count * 3),
     radius: new Float32Array(count),
@@ -205,7 +269,17 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
     emitter: new Uint8Array(count),
     surfelPatches: new Uint16Array(s.count * 3),
     surfelWeights: new Uint8Array(s.count * 2),
+    captured: new Float32Array(count * 3),
+    samples: {
+      count: new Uint8Array(count),
+      position: new Float32Array(count * SAMPLES * 3),
+      normal: new Float32Array(count * SAMPLES * 3),
+    },
   };
+  if (split) {
+    data.gathered = new Float32Array(count * 3);
+    data.direct = new Float32Array(count * 3);
+  }
   // Patches of each object by grid cell, for the neighbour search below.
   const cells = new Map<string, number[]>();
   for (let p = 0; p < count; p++) {
@@ -227,6 +301,24 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
     data.emission[p * 3 + 2] = c[12] / a;
     data.object[p] = c[13];
     data.emitter[p] = c[14];
+    if (c[18] === SEALED) {
+      // No size, no colour, no light: it only gives sealed surfels something to name.
+      data.radius[p] = 0;
+      data.albedo.fill(0, p * 3, p * 3 + 3);
+      data.emission.fill(0, p * 3, p * 3 + 3);
+      data.emitter[p] = 0;
+      continue;
+    }
+    for (let k = 0; k < 3; k++) {
+      data.captured[p * 3 + k] = (Math.PI * c[19 + k]) / a;
+      // What a surfel reflects is its albedo times what it receives, so the light received,
+      // averaged with the albedo as weight, is the reflected light over the summed albedo.
+      if (data.gathered && data.direct && c[7 + k] > 1e-6 * a) {
+        const reflected = c[19 + k] - c[10 + k];
+        data.direct[p * 3 + k] = (Math.PI * c[22 + k]) / c[7 + k];
+        data.gathered[p * 3 + k] = (Math.PI * Math.max(0, reflected - c[22 + k])) / c[7 + k];
+      }
+    }
     const key = `${c[13]}|${c[15]}|${c[16]}|${c[17]}`;
     const list = cells.get(key);
     if (list) list.push(p);
@@ -255,7 +347,28 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
       if (i >= 0) data.position.set(s.position.subarray(i * 3, i * 3 + 3), p * 3);
     }
   }
-  const patchCovered = new Uint8Array(count);
+  // Samples: the surfels at which the patch's area, summed in surfel order, passes the
+  // middle of each of `SAMPLES` equal shares. Surfels are stored along a space-filling curve
+  // within each object, so these are spread over the patch.
+  {
+    const passed = new Float64Array(count);
+    const { samples } = data;
+    for (let i = 0; i < s.count; i++) {
+      const p = surfelPatch[i];
+      const total = acc[p][0];
+      if (!(total > 0) || acc[p][18] === SEALED) continue;
+      const before = passed[p];
+      passed[p] += areas[i];
+      // Shares whose middle lies in (before, passed].
+      const first = Math.ceil((before / total) * SAMPLES - 0.5);
+      const last = Math.min(SAMPLES - 1, Math.ceil((passed[p] / total) * SAMPLES - 0.5) - 1);
+      if (last < first || samples.count[p] >= SAMPLES) continue;
+      const at = (p * SAMPLES + samples.count[p]++) * 3;
+      samples.position.set(s.position.subarray(i * 3, i * 3 + 3), at);
+      samples.normal.set(s.normal.subarray(i * 3, i * 3 + 3), at);
+    }
+  }
+  const patchCovered = data.covered;
   for (let p = 0; p < count; p++) patchCovered[p] = acc[p][18];
 
   // Every surfel blends the three nearest patches of its object that face its way.
@@ -272,6 +385,11 @@ export function buildPatches(room: Room, opts: PatchOptions = {}): Patches {
     const sigma2 = 2 * grids[s.object[i]].sigma ** 2;
     best.fill(-1);
     bestW.fill(0);
+    if (covered[i] === SEALED) {
+      data.surfelPatches.fill(surfelPatch[i], i * 3, i * 3 + 3);
+      data.surfelWeights[i * 2] = 255;
+      continue;
+    }
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
         for (let dz = -1; dz <= 1; dz++) {
