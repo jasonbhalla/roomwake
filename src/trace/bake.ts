@@ -2,9 +2,8 @@
  * Works out the light at many points on all CPU cores (Node only). See irradiance.ts for
  * the method.
  */
-import { availableParallelism } from 'node:os';
-import { Worker } from 'node:worker_threads';
 import { smoothOverSurface } from '../light/smooth.ts';
+import { defaultThreads, runWorkers, shared, sharedFloats } from '../node/threads.ts';
 import {
   type BakeSettings,
   buildPointGrid,
@@ -170,14 +169,7 @@ export function runBakeJob(job: BakeJob, slot: number, onChunk?: (points: number
   job.tally[slot * 2 + 1] += tracer.lost;
 }
 
-function shared<T extends Float32Array | Int32Array | Uint32Array | Uint8Array>(a: T): T {
-  const buffer = new SharedArrayBuffer(a.byteLength);
-  const copy = new (a.constructor as new (b: SharedArrayBuffer) => T)(buffer);
-  copy.set(a);
-  return copy;
-}
-
-const floats = (n: number) => new Float32Array(new SharedArrayBuffer(n * 4));
+const floats = sharedFloats;
 
 /**
  * The light at every point. `surface` gives the surface (scene part) of every triangle of
@@ -194,7 +186,7 @@ export async function bakeIrradiance(
     onProgress?: (stage: string, done: number, total: number) => void;
   } = {},
 ): Promise<BakeResult> {
-  const threads = opts.threads ?? Math.max(1, availableParallelism() - 1);
+  const threads = opts.threads ?? defaultThreads();
   const n = points.count;
   const sharedScene: TraceScene = {
     bvh: {
@@ -263,20 +255,7 @@ export async function bakeIrradiance(
       runBakeJob(job, 0, progress);
       return;
     }
-    await Promise.all(
-      Array.from({ length: threads }, (_, slot) => {
-        return new Promise<void>((resolve, reject) => {
-          const worker = new Worker(new URL('./bake-worker.ts', import.meta.url), {
-            workerData: { job, slot },
-          });
-          worker.on('message', progress);
-          worker.on('error', reject);
-          worker.on('exit', (code) =>
-            code === 0 ? resolve() : reject(new Error(`bake worker exited with code ${code}`)),
-          );
-        });
-      }),
-    );
+    await runWorkers(new URL('./bake-worker.ts', import.meta.url), job, threads, progress);
   };
   const smoothed = (values: Float32Array) => {
     const radius = new Float32Array(n);
